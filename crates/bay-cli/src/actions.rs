@@ -1089,7 +1089,11 @@ pub(crate) fn conversation_issue(
 
 // Rehearse only the native package, without a project walk, key creation,
 // retention preview, or mutation of the active session breadcrumb.
-fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
+pub(crate) fn verify_entry(
+    ws: &Path,
+    cfg: &Config,
+    expected: Option<&str>,
+) -> Result<serde_json::Value> {
     let kind = &cfg.entry.kind;
     require!(
         matches!(kind.as_str(), "omp" | "pi"),
@@ -1112,10 +1116,11 @@ fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
         };
         Error::Refused(message.into())
     };
-    let selected = automatic::selected_snapshot(ws, cfg).map_err(|error| match error {
-        Error::Session(issue) => redacted(issue),
-        other => other,
-    })?;
+    let selected =
+        automatic::selected_snapshot(ws, cfg, expected).map_err(|error| match error {
+            Error::Session(issue) => redacted(issue),
+            other => other,
+        })?;
     let Some((id, data)) = selected else {
         return Err(Error::Refused(
             "No saved conversation to verify. Inspect bay entry status.".into(),
@@ -1123,7 +1128,7 @@ fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
     };
     let (inventory, recorded_stop_reason) =
         bay_entry::snapshot_inspection(&data, kind, &cfg.entry.path()?).map_err(redacted)?;
-    output(&serde_json::json!({
+    Ok(serde_json::json!({
         "workspace":cfg.id, "generation":cfg.generation, "adapter":kind, "id":id,
         "verified":"conversation_package", "inventory":inventory,
         "recorded_stop_reason":recorded_stop_reason,
@@ -1212,7 +1217,7 @@ pub(crate) fn stopped_at(
             return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
         }
         "entry" => match rest {
-            [op] if op == "verify" => return verify_entry(ws, &cfg),
+            [op] if op == "verify" => return output(&verify_entry(ws, &cfg, None)?),
             [op] if op == "status" => {
                 let mut status = serde_json::json!({
                     "entry":cfg.entry,

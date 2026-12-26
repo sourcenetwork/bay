@@ -27,7 +27,7 @@ E   Create an empty, unbound Draft. Neither action starts a workspace.
 N   Rename the selected stopped workspace without changing its ID.
 i   Compare approved settings and proposed sources. Does not adopt changes.
 u   Review pending preferences while stopped. Full details in host terminal.
-p   Inspect the next open. A preview never authorizes an action.
+p   Inspect the next open. J checks a displayed OMP or Pi journal on demand.
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 T   Inspect transition receipts on a stopped workspace. No private paths.
@@ -90,7 +90,11 @@ fn history(ws: &Path) -> String {
     )
 }
 
-fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<String> {
+fn conversation(
+    ws: &Path,
+    cfg: &crate::config::Config,
+    phase: &str,
+) -> Result<(String, Option<String>)> {
     use bay_entry::{Conversation, OneShot};
     if cfg.entry.kind == "exec" && !cfg.barrier.private_kernel() {
         let result = match bay_entry::one_shot(ws, &cfg.entry.argv, &cfg.entry.path()?) {
@@ -100,11 +104,12 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
             Ok(OneShot::Signaled { signal }) => format!("Signal {signal} - no automatic replay"),
             Err(_) => "Cannot verify claim - inspect before opening".into(),
         };
-        return Ok(format!("\nOne-shot: {result}"));
+        return Ok((format!("\nOne-shot: {result}"), None));
     }
     if !matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
+    let mut journal = None;
     let summary = if cfg.barrier.private_kernel() {
         "Guest managed · not inspected".into()
     } else if phase != "stopped" {
@@ -112,21 +117,29 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
     } else {
         match bay_entry::preview(ws, &cfg.entry.kind, &cfg.entry.path()?) {
             Ok(Conversation::New) => {
-                return Ok(
+                return Ok((
                     "\nConversation: New · no selection recorded. No saved turn yet.".into(),
-                );
-            }
-            Ok(Conversation::AwaitingFirstTurn(id)) => {
-                return Ok(format!(
-                    "\nConversation: Awaiting first turn · {id}\nNo saved turn yet."
+                    None,
                 ));
             }
-            Ok(Conversation::Resume(id)) => match bay_entry::selected(ws, &cfg.entry.kind)? {
-                Some(last) if last != id => format!(
-                    "Last launched or selected · {last}\nWill resume · {id}\nNative switch found. Cold open commits it."
-                ),
-                _ => format!("Will resume · {id}"),
-            },
+            Ok(Conversation::AwaitingFirstTurn(id)) => {
+                return Ok((
+                    format!("\nConversation: Awaiting first turn · {id}\nNo saved turn yet."),
+                    None,
+                ));
+            }
+            Ok(Conversation::Resume(id)) => {
+                let label = match bay_entry::selected(ws, &cfg.entry.kind)? {
+                    Some(last) if last != id => format!(
+                        "Last launched or selected · {last}\nWill resume · {id}\nNative switch found. Cold open commits it."
+                    ),
+                    _ => format!("Will resume · {id}"),
+                };
+                if cfg.checkpoints.include_session {
+                    journal = Some(id);
+                }
+                label
+            }
             Err(error) => crate::actions::conversation_issue(&cfg.entry.kind, &error)
                 .1
                 .into(),
@@ -138,12 +151,15 @@ fn conversation(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Result<S
         } else {
             "Check the journal before retrying.".to_owned()
         };
-    Ok(format!(
-        "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
+    Ok((
+        format!(
+            "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
+        ),
+        journal,
     ))
 }
 
-fn plan(root: &Path, row: &Value, route_help: &str) -> Result<String> {
+fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<String>)> {
     require!(
         row["version"] == 2,
         "For a legacy VM use bay plan with its ID"
@@ -185,7 +201,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<String> {
     let review = preference_state(root, &ws, &cfg);
     let terminal = occupancy(&ws, &cfg, &phase);
     let history = history(&ws);
-    let conversation = conversation(&ws, &cfg, &phase)?;
+    let (conversation, journal) = conversation(&ws, &cfg, &phase)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;
     let empty = if cfg.barrier.private_kernel() {
@@ -204,17 +220,51 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<String> {
     } else {
         "Edits stay in this copy until Apply."
     };
+    Ok((
+        format!(
+            "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{conversation}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
+            cfg.name,
+            cfg.id,
+            cfg.workspace.label(),
+            cfg.barrier.kind,
+            cfg.network.mode,
+            cfg.generation,
+            cfg.entry.kind,
+            cfg.checkpoints,
+            policy.on_detach
+        ),
+        journal,
+    ))
+}
+
+fn inspect_current(root: &Path, row: &Value, id: &str) -> Result<String> {
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
+        crate::Error::Refused(
+            "Journal unavailable. Check stopped state and pending recovery.".into(),
+        )
+    })?;
+    let cfg = current(root, row)
+        .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
+    require!(
+        !cfg.barrier.private_kernel(),
+        "Guest conversation not available"
+    );
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(&ws).map_err(|_| {
+            crate::Error::Refused("Check exchange receipts before inspecting the journal.".into())
+        })?;
+    }
+    let report = crate::actions::verify_entry(&ws, &cfg, Some(id)).map_err(|_| {
+        crate::Error::Refused(format!(
+            "Conversation changed or unavailable. Reopen Next open or run bay entry verify --id {}",
+            cfg.id
+        ))
+    })?;
     Ok(format!(
-        "{} / {}\nState: {phase} · {next}\n{terminal}\n{}\n{impact}\nBarrier: {} · Network: {}\nApproved generation: {} · Preferences: {review}\nEntry: {} · Arguments hidden{conversation}\n{history}\n{}\nDetach: {} · Empty: {empty} · Idle shutdown: {idle}\nSnapshot only. Open checks current state again.",
-        cfg.name,
-        cfg.id,
-        cfg.workspace.label(),
-        cfg.barrier.kind,
-        cfg.network.mode,
-        cfg.generation,
-        cfg.entry.kind,
-        cfg.checkpoints,
-        policy.on_detach
+        "Will resume: {id}\nRecorded stop reason: {}\nLast turn: outcome unknown. No request was sent.\nChanged files: not checked.\nSaved: no checkpoint made. Selection unchanged.\n\nCurrent package sizes and versions:\n{}",
+        report["recorded_stop_reason"].as_str().unwrap_or("unknown"),
+        serde_json::to_string_pretty(&report["inventory"])?
     ))
 }
 
@@ -490,14 +540,21 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             let ws = root.join("workspaces").join(cfg.id.to_string());
             return crate::resource_view::show(&ws, &cfg);
         }
-        ("plan", Some(row)) => {
-            summary = plan(
+        ("plan", Some(row)) => loop {
+            let (body, journal) = plan(
                 root,
                 row,
                 "Cold open blocked. Esc, then r to review service routes.",
             )?;
-            ("Next open", summary.as_str())
-        }
+            let Some(id) = journal else {
+                return pager("Next open", &body);
+            };
+            if !read_page("Next open", &body, true)? {
+                return Ok(());
+            }
+            let report = inspect_current(root, row, &id)?;
+            pager("Next open / Current journal", &report)?;
+        },
         ("settings", Some(row)) => {
             summary = settings(root, row)?;
             ("Settings", summary.as_str())
@@ -544,6 +601,10 @@ pub(super) fn wrap<'text>(lines: &mut Vec<&'text str>, text: &'text str, width: 
 }
 
 pub(crate) fn pager(title: &str, content: &str) -> Result<()> {
+    read_page(title, content, false).map(drop)
+}
+
+fn read_page(title: &str, content: &str, journal: bool) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;
@@ -567,7 +628,8 @@ pub(crate) fn pager(title: &str, content: &str) -> Result<()> {
             for line in lines.iter().skip(offset).take(page) {
                 writeln!(out, " {line}\r")?;
             }
-            write!(out, " j/k scroll · Esc back · {}/{}", offset + 1, end + 1)?;
+            let hint = if journal { "J journal" } else { "j/k scroll" };
+            write!(out, " {hint} · Esc back · {}/{}", offset + 1, end + 1)?;
         }
         out.flush()?;
         drop(out);
@@ -578,8 +640,18 @@ pub(crate) fn pager(title: &str, content: &str) -> Result<()> {
             continue;
         }
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return Ok(false);
+            }
+            KeyCode::Char('J')
+                if journal
+                    && cols >= 40
+                    && rows >= 7
+                    && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                return Ok(true);
+            }
             KeyCode::Up | KeyCode::Char('k') => offset = offset.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => offset += 1,
             KeyCode::PageUp => offset = offset.saturating_sub(page),

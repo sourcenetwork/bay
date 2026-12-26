@@ -119,7 +119,8 @@ pub(in crate::dashboard) fn browse(
                         root,
                         row,
                         "Cold open blocked. Type routes to review service routes.",
-                    ),
+                    )
+                    .map(|(body, _)| body),
                     "settings" => super::settings(root, row),
                     "routes" => access::review(root, row),
                     "audit" => access::audit(root, row),

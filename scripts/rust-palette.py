@@ -611,6 +611,28 @@ def mixed_history(bay, base, env, run):
         panel.resize(116, 44)
         frame = panel.step(b'p', b'bay entry verify --id ' + ident, b'Last turn: outcome unknown', BACK)
         assert neighbor not in frame and b'private-prefix' not in frame and b'private-503' not in frame
+        assert b'J journal' in frame and b'Recorded stop reason:' not in frame
+        frame = panel.step(b'J', b'Next open / Current journal', sid.encode(),
+                           b'Recorded stop reason: error', b'Saved: no checkpoint made', BACK)
+        assert b'private-' not in frame and neighbor not in frame
+        panel.step(ESC, b'BAY / Next open', b'J journal', BACK)
+        assert not (base / 'state/session-keys' / ident.decode() / 'key').exists()
+        second = '00000000-0000-4000-8000-000000000002'
+        another = sessions / f'2026-01-01T00-00-00-000Z_{second}.jsonl'
+        another.write_text(path.read_text().replace(sid, second))
+        run('entry', 'select', second, '--id', ident)
+        frame = panel.step(b'J', b'Conversation changed', QUIT)
+        assert b'Recorded stop reason' not in frame and second.encode() not in frame
+        run('entry', 'select', sid, '--id', ident)
+        another.unlink()
+        panel.step(b'p', b'BAY / Next open', b'J journal', BACK)
+        lock = os.open(project.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            frame = panel.step(b'J', b'Journal unavailable', QUIT)
+            assert os.fsencode(base) not in frame and b'/workspaces/' not in frame
+        finally:
+            os.close(lock)
     finally:
         panel.abort()
     saved = run('checkpoint', '--id', ident, '--label', 'covered')
@@ -628,6 +650,13 @@ def mixed_history(bay, base, env, run):
                            b'Last turn: outcome unknown', b'Changed files: not checked', BACK)
         assert b'private-' not in frame and neighbor not in frame and sid.encode() not in frame
         panel.step(ESC, b'BAY / History', saved)
+        lock = os.open(project.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            frame = panel.step(b'J', b'Journal unavailable')
+            assert os.fsencode(base) not in frame and b'/workspaces/' not in frame
+        finally:
+            os.close(lock)
     finally:
         panel.abort()
     assert not path.exists() and not list(sessions.glob('*.jsonl'))

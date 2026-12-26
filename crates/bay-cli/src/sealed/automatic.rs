@@ -54,10 +54,14 @@ pub(super) fn open(
 }
 
 pub(crate) fn snapshot(ws: &Path, cfg: &Config) -> Result<Option<Vec<u8>>> {
-    Ok(selected_snapshot(ws, cfg)?.map(|(_, bytes)| bytes))
+    Ok(selected_snapshot(ws, cfg, None)?.map(|(_, bytes)| bytes))
 }
 
-pub(crate) fn selected_snapshot(ws: &Path, cfg: &Config) -> Result<Option<(String, Vec<u8>)>> {
+pub(crate) fn selected_snapshot(
+    ws: &Path,
+    cfg: &Config,
+    expected: Option<&str>,
+) -> Result<Option<(String, Vec<u8>)>> {
     let policy = &cfg.checkpoints;
     let kind = cfg.entry.kind.as_str();
     if !policy.include_session || !matches!(kind, "omp" | "pi") {
@@ -76,6 +80,10 @@ pub(crate) fn selected_snapshot(ws: &Path, cfg: &Config) -> Result<Option<(Strin
             _ => None,
         }
     };
+    require!(
+        expected.is_none() || expected == selected.as_deref(),
+        "Conversation changed; reopen Next open"
+    );
     let Some(id) = selected else { return Ok(None) };
     let bytes = bay_entry::snapshot_with_options(
         ws,

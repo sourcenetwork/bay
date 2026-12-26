@@ -928,8 +928,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char('J') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 if !points[at].session {
                     message = " No saved conversation at this checkpoint.".into();
-                } else if let Err(error) = journal(root, row, &ws, &points[at]) {
-                    message = format!(" Journal unavailable: {error}");
+                } else if journal(root, row, &ws, &points[at]).is_err() {
+                    message = format!(
+                        " Journal unavailable: reload History or run bay checkpoint browse {} --conversation --id {}",
+                        points[at].id, points[at].workspace
+                    );
                 }
             }
             KeyCode::Char('v') => {
