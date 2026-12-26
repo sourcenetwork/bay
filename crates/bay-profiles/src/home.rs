@@ -416,12 +416,15 @@ pub struct ProfileKit {
 
 /// Capture from the committed lock, never from private files or channel heads.
 pub fn profile_kit(ws: &Path, pins: &[String]) -> Result<ProfileKit> {
-    let dir = Dir::open(ws)?;
+    approved(&Dir::open(ws)?, pins)
+}
+
+fn approved(dir: &Dir, pins: &[String]) -> Result<ProfileKit> {
     require(
         dir.inspect(INTENT)?.is_none() && dir.inspect("updating")?.is_none(),
         INTERRUPTED,
     )?;
-    let state = Applied::load(&dir)?;
+    let state = Applied::load(dir)?;
     check_pins(&state.profiles, pins)?;
     Ok(ProfileKit {
         profiles: state.profiles,
@@ -490,6 +493,64 @@ fn next_repair(ws: &Dir) -> Result<u64> {
         .ok_or(Error::Invalid("invalid profile repair revision"))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FileState {
+    Verified,
+    Missing,
+    Permissions,
+    Content,
+    ContentAndPermissions,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+pub struct ManagedFile {
+    target: String,
+    state: FileState,
+}
+
+/// Report only approved destinations under the caller's stopped workspace lock.
+/// Never read seeded files or forward private file details from failed checks.
+pub fn managed_files(ws: &Path, pins: &[String]) -> Result<Vec<ManagedFile>> {
+    let dir = Dir::open(ws)?;
+    let kit = approved(&dir, pins)?;
+    let home = dir
+        .walk("home", false)?
+        .ok_or(Error::Invalid("missing private home"))?;
+    let mut files = Vec::new();
+    for profile in kit.profiles {
+        for entry in profile
+            .bundle
+            .files
+            .into_iter()
+            .filter(|e| e.mode == Mode::Managed)
+        {
+            let state = match stamp(&home, &entry.to) {
+                Err(_) => FileState::Unavailable,
+                Ok(None) => FileState::Missing,
+                Ok(Some(current)) => {
+                    let expected = Stamp::of(&entry);
+                    match (
+                        current.digest == expected.digest,
+                        current.mode == expected.mode,
+                    ) {
+                        (true, true) => FileState::Verified,
+                        (true, false) => FileState::Permissions,
+                        (false, true) => FileState::Content,
+                        (false, false) => FileState::ContentAndPermissions,
+                    }
+                }
+            };
+            files.push(ManagedFile {
+                target: entry.to,
+                state,
+            });
+        }
+    }
+    Ok(files)
+}
+
 /// One stopped-home repair. Never serialize approved or private file contents.
 #[derive(Serialize)]
 pub struct Repair {
@@ -521,13 +582,7 @@ impl Repair {
     pub fn review(ws: &Path, pins: &[String], target: &str) -> Result<Self> {
         safe_path(target)?;
         let dir = Dir::open(ws)?;
-        require(
-            dir.inspect(INTENT)?.is_none() && dir.inspect("updating")?.is_none(),
-            INTERRUPTED,
-        )?;
-        let state = Applied::load(&dir)?;
-        check_pins(&state.profiles, pins)?;
-        let (profile, entry) = state
+        let (profile, entry) = approved(&dir, pins)?
             .profiles
             .into_iter()
             .find_map(|snapshot| {

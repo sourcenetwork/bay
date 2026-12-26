@@ -171,6 +171,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
   bay profile watch --channel NAME [--channel NAME]... [--once [--files] | --desktop]
   bay profile refresh --followers NAME -n | --confirm REVIEW_ID
+  bay profile status --files              inspect all approved managed destinations while stopped
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
   bay rename NEW_NAME                    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut

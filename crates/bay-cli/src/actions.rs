@@ -1189,7 +1189,7 @@ pub(crate) fn stopped_at(
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"verify"|"extract"));
-    let lock = if inspecting || bounded_history {
+    let lock = if inspecting || bounded_history || args == ["profile", "status", "--files"] {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1292,6 +1292,16 @@ pub(crate) fn stopped_at(
         },
         "rename" if rest.len() == 1 => return crate::migration::rename(root, ws, cfg, &rest[0]),
         "config" | "profile" => match rest {
+            [verb, flag] if cmd == "profile" && verb == "status" && flag == "--files" => {
+                require!(
+                    !cfg.barrier.private_kernel(),
+                    "managed file inspection requires a host-managed workspace"
+                );
+                let files = bay_profiles::managed_files(ws, &cfg.pins)?;
+                return output(
+                    &serde_json::json!({"workspace":cfg.id,"generation":cfg.generation,"managed":files}),
+                );
+            }
             [verb, path, options @ ..] if cmd == "profile" && verb == "repair" => {
                 require!(
                     !cfg.barrier.private_kernel(),

@@ -2761,6 +2761,89 @@ fn profile_head_changes_require_review_for_each_follower() {
 }
 
 #[test]
+fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
+    let f = Fixture::new();
+    let dir = f._dir.path().join("curated");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    for name in [
+        "clean", "content", "edited", "link", "missing", "mode", "seed",
+    ] {
+        fs::write(dir.join(name), "approved-canary").unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let publish = || {
+        let diff = f.ok(&[
+            "profile",
+            "diff-tree",
+            "--channel",
+            "daily",
+            "--mode",
+            "managed",
+            "--seed",
+            "seed",
+            dir.to_str().unwrap(),
+        ]);
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            "daily",
+            "--approve-scope",
+            diff.split_whitespace().last().unwrap(),
+        ]);
+    };
+    publish();
+    let id = f.ok(&[
+        "enroll",
+        "sample",
+        "--empty",
+        "--profile",
+        "@daily",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let home = ws.join("home");
+    let cmd = ["profile", "status", "--files", "--id", &id];
+    fs::write(dir.join("clean"), "newer-canary").unwrap();
+    publish();
+    assert_eq!(f.json(&["plan", &id])["settings_review"], "pending");
+    fs::rename(&dir, f._dir.path().join("away")).unwrap();
+    for name in ["content", "edited", "mode"] {
+        fs::set_permissions(home.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    for name in ["content", "edited"] {
+        fs::write(home.join(name), "private-canary").unwrap();
+    }
+    fs::set_permissions(home.join("content"), fs::Permissions::from_mode(0o400)).unwrap();
+    for name in ["missing", "link", "seed"] {
+        fs::remove_file(home.join(name)).unwrap();
+    }
+    for name in ["link", "seed"] {
+        std::os::unix::fs::symlink(home.join("edited"), home.join(name)).unwrap();
+    }
+    let report = f.json(&cmd);
+    assert_eq!(report["workspace"], id);
+    assert!(!report.to_string().contains("canary"));
+    assert_eq!(
+        report["managed"],
+        serde_json::json!([
+            {"target":"clean","state":"verified"},{"target":"content","state":"content"},
+            {"target":"edited","state":"content_and_permissions"},{"target":"link","state":"unavailable"},
+            {"target":"missing","state":"missing"},{"target":"mode","state":"permissions"}
+        ])
+    );
+    assert_eq!(read(&home.join("edited")), "private-canary");
+    assert!(!ws.join("profile-recovery").exists());
+    fs::write(ws.join("profiles.pending"), "pending").unwrap();
+    f.bad(&cmd);
+    assert_eq!(read(&ws.join("profiles.pending")), "pending");
+    fs::remove_file(ws.join("profiles.pending")).unwrap();
+    fs::remove_file(ws.join("profiles.lock")).unwrap();
+    f.bad(&cmd);
+}
+
+#[test]
 fn profile_repair_does_not_export_excluded_private_edits() {
     let f = Fixture::new();
     let base = f._dir.path();
