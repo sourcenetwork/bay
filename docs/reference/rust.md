@@ -61,7 +61,7 @@ Check `verified_signer` in the result. `null` is a digest-only verification, not
 
 ### Rehearse an upgrade and rollback
 
-**History compatibility:** new checkpoints record deployment provenance and advance the history index to version 5. This includes Beginning and automatic saves. Older controllers cannot manage the upgraded history. Make a verified backup **before** first use, not after the first Stop.
+**History compatibility:** new checkpoints record deployment provenance and require history index version 5 or newer. Whole-file storage requires version 6, even for Undo. This includes Beginning and automatic saves. Older controllers cannot manage the upgraded history. Make a verified backup **before** first use, not after the first Stop.
 
 For a **stopped Process Draft**, keep the prior verified executable and its registry intact. Do not run two releases against the same registry or point an older binary at a registry written by a newer version. From the old version, export a full encrypted backup and verify it. Keep the key separately. Record the selected conversation, tool recipe, private notes and retained checkpoint IDs for comparison.
 
@@ -399,6 +399,8 @@ In **History → Storage** on a stopped Bay, press **L** to review a budget or *
 **Protected + pinned minimum** (`protected_and_pinned_bytes`) is the smallest retention budget that fits the current protected point and all pins. Shared chunks count once. A budget that tight may expire every rolling point and leave no room for another save. Preview it first. Undo does not count against this budget, but it can keep objects on disk after the last checkpoint referencing them expires.
 
 **Rolling only** (`rolling_only_bytes`) estimates the encoded data held exclusively by all rolling checkpoints together. A shared chunk counts once, and never if protected, pinned or needed by Undo. This is not a promise of free space or the result of deleting one point. Viewing it changes nothing.
+
+**Reuse by file or by chunk.** Set `deduplication = "file"` in `[checkpoints]` or a profile's `[settings.checkpoints]` to store each large file in one object. Unchanged copies share that object. Editing one byte can cost another entire file. The default `"chunked"` reuses unchanged portions across different files and versions. Files up to 1 MiB already fit in one object. Both settings keep bounded verification and use the same logical tree identity. Check `bay config explain checkpoints.deduplication` before adopting a change. It affects new captures, including Undo, not old data or encrypted conversations. Allow space for both layouts while old points or receipts survive. Upgrade every reader before switching: a file-mode capture or Undo advances the history reader requirement to version 6. Switching back does not downgrade it.
 
 **Trade disk space for less compression work.** Set `compression = "off"` in `[checkpoints]` of the workspace or host defaults, or `[settings.checkpoints]` of a profile. Check `bay config explain checkpoints.compression`, then review and adopt the change. The default `"auto"` uses Zstandard only when it saves space and skips common precompressed formats. `"off"` stores **new** file chunks raw, including host captures and Restore Undo. Existing chunks keep their encoding and are still shared. Changing back does not repack them. A raw save can hit the storage budget sooner. Neither choice disables conversation encryption or compresses ciphertext.
 

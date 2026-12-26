@@ -189,6 +189,10 @@ pub fn selected_restore(
     };
     let saved = store.verified(id)?.into_workspace()?;
     let mut current = Tree::scan(&original::project(ws)?, None)?;
+    if approved.is_some() {
+        // Unselected entries come from the fresh Undo capture in prepare.
+        current.deduplication = store.deployment()?.1.deduplication;
+    }
     let before = current.digest()?;
     let mut plan = current.select(saved, scope)?;
     plan.before_sha256 = before;
@@ -356,7 +360,7 @@ impl Store {
     pub fn undo_tree(&self, receipt: &Receipt) -> Result<Tree> {
         let tree: Tree = disk::unseal(&self.manifests, &receipt.undo)?;
         check(
-            tree.digest()? == receipt.before_sha256,
+            self.supports_layout(&tree) && tree.digest()? == receipt.before_sha256,
             "restore preimage checksum mismatch",
         )?;
         Ok(tree)
@@ -364,7 +368,7 @@ impl Store {
 
     fn prepare(
         &mut self,
-        (provenance, compression): (Option<crate::Provenance>, crate::Compression),
+        (provenance, encoding): (Option<crate::Provenance>, crate::object::Encoding),
         source: &str,
         target: &Tree,
         expected: Option<&str>,
@@ -375,7 +379,7 @@ impl Store {
             disk::mount(&project)? == disk::mount(&self.dir)?,
             "restore requires same-mount atomic exchange",
         )?;
-        let current = Tree::scan(&project, Some(self.destination(compression)))?;
+        let current = Tree::scan(&project, Some(self.destination(encoding)))?;
         let before_sha256 = current.digest()?;
         check(
             expected.is_none_or(|digest| digest == before_sha256),
@@ -387,9 +391,15 @@ impl Store {
             "Live restore requires a private root",
         )?;
         if before_sha256 == after_sha256 {
+            // A partial selection can match logically while none of the
+            // newly staged objects are referenced in the active layout.
+            self.collect()?;
             self.finish_capture()?;
             return Ok(false);
         }
+        // A receipt can be the first use of whole-file storage even if
+        // BeforeRestore::Skip means no new checkpoint is published.
+        self.fence_layout(&current);
         let receipt = Receipt {
             id: Uuid::new_v4().to_string(),
             source: source.to_owned(),
@@ -484,6 +494,24 @@ impl Store {
         policy: BeforeRestore<'_>,
     ) -> Result<()> {
         let deployment = self.deployment()?;
+        // A reviewed no-op (including a partial selection) needs no Undo.
+        // Legacy unreviewed callers may also be crossing layouts. Compare
+        // before even reserving a capture marker in those cases.
+        let needs_comparison = match expected {
+            Some(before) => before == target.digest()?,
+            None => target.deduplication != deployment.1.deduplication,
+        };
+        if needs_comparison {
+            let project = original::project(&self.ws)?;
+            let digest = Tree::scan(&project, None)?.digest()?;
+            check(
+                expected.is_none_or(|before| before == digest),
+                "workspace changed since review or restore",
+            )?;
+            if digest == target.digest()? {
+                return Ok(());
+            }
+        }
         self.begin_capture()?;
         if self.prepare(deployment, source, target, expected, policy)? {
             let (project, _replacement) = self.exchange_target(target)?;

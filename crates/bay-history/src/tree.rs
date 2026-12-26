@@ -1,4 +1,4 @@
-use crate::object::{Content, Destination, Writer};
+use crate::object::{Content, Deduplication, Destination, Writer};
 use crate::{Error, Result, check, disk};
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_OMIT};
 use serde::{Deserialize, Serialize};
@@ -19,17 +19,17 @@ pub(crate) struct VerifiedFiles(HashSet<[u8; 32]>);
 impl VerifiedFiles {
     const LIMIT: usize = 2048;
 
-    fn verify(&mut self, objects: &Path, content: &Content) -> Result<()> {
+    fn verify(&mut self, objects: &Path, content: &Content, layout: Deduplication) -> Result<()> {
         if content.size < 64 << 10 {
-            return content.stream(objects, io::sink());
+            return content.stream(objects, layout, io::sink());
         }
         // A whole-file hash alone cannot authenticate the chunk references
         // in another manifest. Include lengths, order and multiplicity.
         let mut hash = Sha256::new();
-        serde_json::to_writer(&mut hash, content)?;
+        serde_json::to_writer(&mut hash, &(layout, content))?;
         let key: [u8; 32] = hash.finalize().into();
         if !self.0.contains(&key) {
-            content.stream(objects, io::sink())?;
+            content.stream(objects, layout, io::sink())?;
             if self.0.len() < Self::LIMIT {
                 self.0.insert(key);
             }
@@ -59,6 +59,12 @@ impl Identity {
 pub(crate) struct Tree {
     pub root: Identity,
     entries: Entries,
+    // Storage is not part of the portable logical tree digest. A partial
+    // Restore may temporarily combine two layouts while staging its output.
+    #[serde(default, skip_serializing_if = "Deduplication::is_chunked")]
+    pub(crate) deduplication: Deduplication,
+    #[serde(skip)]
+    selection: Option<(String, Deduplication)>,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -224,7 +230,11 @@ fn a_full_verification_cache_still_checks_uncached_files() -> Result<()> {
     let file = tmp.path().join("data");
     fs::write(&file, vec![42; 65536])?;
     let content = Writer::new(None).capture(&mut File::open(file)?, 65536)?;
-    assert!(checked.verify(tmp.path(), &content).is_err());
+    assert!(
+        checked
+            .verify(tmp.path(), &content, Deduplication::Chunked)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -249,7 +259,7 @@ fn final_inventory_detects_late_edits_on_each_entry_kind() -> Result<()> {
             &root,
             Destination {
                 dir: &objects,
-                compression: crate::Compression::Auto,
+                encoding: crate::object::Encoding::default(),
             },
             &mut ChangeWatch {
                 fd: None,
@@ -436,9 +446,17 @@ impl Tree {
         objects: Destination<'_>,
         watch: &mut ChangeWatch,
     ) -> Result<(Self, Inventory)> {
+        Self::watched(root, Some(objects), watch)
+    }
+
+    pub(crate) fn watched(
+        root: &Path,
+        objects: Option<Destination<'_>>,
+        watch: &mut ChangeWatch,
+    ) -> Result<(Self, Inventory)> {
         let mut stamps = Vec::new();
         let mount = disk::mount(root)?;
-        let tree = Self::scan_inner(root, Some(objects), Some(&mut stamps), Some(watch))?;
+        let tree = Self::scan_inner(root, objects, Some(&mut stamps), Some(watch))?;
         Ok((tree, Inventory { mount, stamps }))
     }
 
@@ -567,6 +585,10 @@ impl Tree {
         Ok(Self {
             root: identity,
             entries,
+            deduplication: objects
+                .map(|d| d.encoding.deduplication)
+                .unwrap_or_default(),
+            selection: None,
         })
     }
 
@@ -640,7 +662,7 @@ impl Tree {
             "selected file is protected, linked or exceeds the limit",
         )?;
         let mut data = Vec::with_capacity(content.size as usize);
-        content.stream(objects, &mut data)?;
+        content.stream(objects, self.layout(path), &mut data)?;
         Ok(data)
     }
 
@@ -794,6 +816,9 @@ impl Tree {
             }
         }
         let changes = self.changes_matching(&saved, Some(scope));
+        if saved.deduplication != self.deduplication {
+            self.selection = Some((scope.to_owned(), saved.deduplication));
+        }
         self.entries.retain(|name, _| !inside(name));
         self.entries
             .extend(saved.entries.into_iter().filter(|(name, _)| inside(name)));
@@ -849,15 +874,30 @@ impl Tree {
         preview
     }
 
+    fn layout(&self, name: &str) -> Deduplication {
+        match &self.selection {
+            Some((scope, layout)) if selected(scope, name) => *layout,
+            _ => self.deduplication,
+        }
+    }
+
     pub fn objects(&self) -> impl Iterator<Item = &str> {
         self.entries
-            .values()
-            .filter_map(|e| match &e.kind {
-                Kind::File(content) => Some(&content.chunks),
-                _ => None,
+            .iter()
+            .filter_map(|(name, entry)| {
+                let Kind::File(content) = &entry.kind else {
+                    return None;
+                };
+                let packed = content.packed(self.layout(name));
+                let chunks = if packed { &[][..] } else { &content.chunks[..] };
+                Some(
+                    packed
+                        .then_some(content.sha256.as_str())
+                        .into_iter()
+                        .chain(chunks.iter().map(|chunk| chunk.sha256.as_str())),
+                )
             })
             .flatten()
-            .map(|chunk| chunk.sha256.as_str())
     }
 
     pub fn verify(&self, objects: &Path) -> Result<()> {
@@ -870,11 +910,12 @@ impl Tree {
         mut checked: Option<&mut VerifiedFiles>,
     ) -> Result<()> {
         validate(&self.entries)?;
-        for entry in self.entries.values() {
+        for (name, entry) in &self.entries {
             if let Kind::File(content) = &entry.kind {
+                let layout = self.layout(name);
                 match checked.as_deref_mut() {
-                    Some(files) => files.verify(objects, content)?,
-                    None => content.stream(objects, io::sink())?,
+                    Some(files) => files.verify(objects, content, layout)?,
+                    None => content.stream(objects, layout, io::sink())?,
                 }
             }
         }
@@ -911,7 +952,7 @@ impl Tree {
                         .create_new(true)
                         .mode(0o600)
                         .open(&path)?;
-                    content.stream(objects, &mut file)?;
+                    content.stream(objects, self.layout(name), &mut file)?;
                 }
             }
         }

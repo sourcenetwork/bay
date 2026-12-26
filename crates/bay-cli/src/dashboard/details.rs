@@ -465,6 +465,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         "checkpoints.include_private_notes",
         "checkpoints.allow_pinning",
         "checkpoints.compression",
+        "checkpoints.deduplication",
         "checkpoints.on_stop",
         "checkpoints.on_open",
         "checkpoints.on_handoff",

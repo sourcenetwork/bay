@@ -264,8 +264,13 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
     use crate::tree::Tree;
     let store = Store::read(ws)?;
     crate::reset_allowed(&store, host)?;
-    let project = Tree::scan(&crate::original::project(ws)?, None)?;
-    let original = host.map(|root| Tree::scan(root, None)).transpose()?;
+    let layout = store.deployment()?.1.deduplication;
+    let mut project = Tree::scan(&crate::original::project(ws)?, None)?;
+    project.deduplication = layout;
+    let mut original = host.map(|root| Tree::scan(root, None)).transpose()?;
+    if let Some(tree) = &mut original {
+        tree.deduplication = layout;
+    }
     let review = crate::CaptureReview::new(&store, Some(&project), original.as_ref())?;
     let mut keep = HashSet::new();
     for tree in std::iter::once(&project).chain(original.iter()) {

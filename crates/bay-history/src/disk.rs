@@ -67,26 +67,28 @@ pub(crate) fn mount(path: &Path) -> Result<u64> {
     Ok(stat.stx_mnt_id)
 }
 
-pub(crate) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn open_file(path: &Path, limit: u64) -> Result<(File, u64)> {
     let m = path.symlink_metadata()?;
     check(
         m.is_file()
             && m.uid() == rustix::process::geteuid().as_raw()
             && m.nlink() == 1
             && m.mode() & 0o7077 == 0
-            && m.len() <= limit as u64,
+            && m.len() <= limit,
         "unsafe or oversized history file",
     )?;
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOATIME)
         .open(path)?;
-    let mut data = Vec::with_capacity(m.len() as usize);
-    f.take(m.len() + 1).read_to_end(&mut data)?;
-    check(
-        data.len() as u64 == m.len(),
-        "history file changed during read",
-    )?;
+    Ok((f, m.len()))
+}
+
+pub(crate) fn read_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    let (file, len) = open_file(path, limit as u64)?;
+    let mut data = Vec::with_capacity(len as usize);
+    file.take(len + 1).read_to_end(&mut data)?;
+    check(data.len() as u64 == len, "history file changed during read")?;
     Ok(data)
 }
 
@@ -125,6 +127,10 @@ impl Capacity {
                 .is_none_or(|n| n >= Self::MIN_WRITE_INODES),
             "insufficient checkpoint inodes; free files locally and retry",
         )?;
+        self.check_bytes(bytes)
+    }
+
+    fn check_bytes(self, bytes: u64) -> Result<()> {
         let blocks = bytes.div_ceil(self.block);
         check(
             self.available_bytes
@@ -164,6 +170,52 @@ pub fn capacity(path: &Path) -> Result<Capacity> {
     Capacity::from_stat(rustix::fs::statvfs(path)?)
 }
 
+// The inode is allocated once. Recheck space on its filesystem before each
+// frame, charging the actual encoded bytes rather than the logical file size.
+pub(crate) struct Pack(NamedTempFile);
+
+impl Pack {
+    pub fn new(dir: &Path) -> Result<Self> {
+        capacity(dir)?.check_write(0)?;
+        Ok(Self(NamedTempFile::new_in(dir)?))
+    }
+
+    pub fn append(&mut self, parts: &[&[u8]]) -> Result<()> {
+        let space = Capacity::from_stat(rustix::fs::fstatvfs(self.0.as_file())?)?;
+        self.append_with_capacity(parts, space)
+    }
+
+    fn append_with_capacity(&mut self, parts: &[&[u8]], space: Capacity) -> Result<()> {
+        space.check_bytes(parts.iter().map(|p| p.len() as u64).sum())?;
+        for part in parts {
+            self.0.write_all(part)?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(self, path: &Path) -> Result<()> {
+        persist(self.0, path, false)
+    }
+}
+
+#[test]
+fn pack_preserves_reserve_between_frames() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut pack = Pack::new(dir.path())?;
+    let mut space = Capacity {
+        available_bytes: Capacity::WRITE_RESERVE_BYTES + 4096,
+        available_inodes: Some(Capacity::MIN_WRITE_INODES - 1),
+        block: 4096,
+    };
+    pack.append_with_capacity(&[&[1; 4096]], space)?;
+    space.available_bytes -= 4096;
+    assert!(pack.append_with_capacity(&[b"x"], space).is_err());
+    let path = dir.path().join("object");
+    pack.finish(&path)?;
+    assert_eq!(read_file(&path, 4096)?, [1; 4096]);
+    Ok(())
+}
+
 // Data files are installed without replacement. Only the checksummed decision
 // record is replaced; callers sync each parent before publishing references.
 pub(crate) fn write_file(path: &Path, parts: &[&[u8]], replace: bool) -> Result<()> {
@@ -182,6 +234,10 @@ pub(crate) fn write_file(path: &Path, parts: &[&[u8]], replace: bool) -> Result<
     for part in parts {
         temp.write_all(part)?;
     }
+    persist(temp, path, replace)
+}
+
+fn persist(temp: NamedTempFile, path: &Path, replace: bool) -> Result<()> {
     temp.as_file()
         .set_permissions(fs::Permissions::from_mode(0o400))?;
     temp.as_file().sync_all()?;

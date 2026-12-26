@@ -192,17 +192,14 @@ Stage privately, verify lengths and digests, durably write objects before publis
 
 ### Checkpoint storage settings
 
-Proposed defaults for new Bays. A reusable profile may supply them; show the effective settings and the impact of any tighter limit before host approval. These are checkpoint-store settings, not VM disk sizing, memory limits or backup options.
+Defaults for new Bays. A reusable profile can supply these under `[settings.checkpoints]`. Show the effective settings and the impact of any tighter limit before host approval. These are checkpoint-store settings, not VM disk sizing, memory limits or backup options. The byte limit is a separately reviewed history policy (`bay checkpoint budget`), unlimited by default.
 
 ```toml
 [checkpoints]
 frequency = "minimal"
 retain = 3
-
-[checkpoints.storage]
 compression = "auto"
 deduplication = "chunked"
-max_storage = "unlimited"
 allow_pinning = true
 ```
 
@@ -214,7 +211,7 @@ allow_pinning = true
 
 #### Optional byte budget
 
-`max_storage = "10GiB"` sets a per-Bay ceiling for retained checkpoint data. Accept `"unlimited"` (default) or a quoted positive whole number with `MiB`, `GiB` or `TiB`. Reject zero, unknown units and overflow. The count and byte limits work independently: `retain = "all"` disables only the count limit. To keep everything, leave both unlimited.
+`bay checkpoint budget 10GiB -n` previews a per-Bay ceiling for retained checkpoint data. Confirm with `bay checkpoint budget 10GiB --confirm PLAN_ID`. Accept `unlimited` (default), a positive whole number of bytes or a whole number with `MiB`, `GiB` or `TiB`. Reject zero, unknown units and overflow. The count and byte limits work independently: `retain = "all"` disables only the count limit. To keep everything, leave both unlimited.
 
 1. Charge each distinct referenced stored object once at its encoded size, including encryption overhead, plus retained manifests. Count protected, pinned, paired and session data. Show logical size, charged bytes, physical disk usage, estimated reclaimable bytes and pending cleanup separately. Show staging, recovery journals, other retained dependencies and backups outside this budget. A 10 GiB budget is not a guarantee that the disk store will fit in 10 GiB.
 2. Under the history lock, stage and verify the candidate with sufficient real disk reserve. Simulate the final protected and pinned set, enforce the count, then expire the oldest eligible rolling entries until both limits hold. Recompute shared references, not the sum of individual file sizes. Never expire a new save to make itself fit. Preview threatened IDs when enabling or lowering either limit. Expiration is authorized by the reviewed policy, never by low free space alone.

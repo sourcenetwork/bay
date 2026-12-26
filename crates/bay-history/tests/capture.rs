@@ -20,6 +20,111 @@ fn private(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn set_layout(ws: &Path, layout: &str) -> Result<()> {
+    let lock = ws.join("bay.lock");
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    fs::write(
+        &lock,
+        format!(
+            "schema=1\nid='{id}'\ngeneration=1\n[workspace]\nmode='copy'\n[barrier]\nkind='process'\n[checkpoints]\ndeduplication='{layout}'\ncompression='off'\n"
+        ),
+    )?;
+    fs::set_permissions(lock, Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+#[test]
+fn identical_tree_in_two_layouts_still_verifies_both_physical_representations() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let data = vec![8; (1 << 20) + 37];
+    fs::write(ws.join("project/file"), &data)?;
+    let origin = save(&ws, "origin", None, None)?;
+    let objects = ws.join("history/objects");
+    let original_count = fs::read_dir(&objects)?.count();
+    assert!(original_count > 1);
+    set_layout(&ws, "file")?;
+    let before = objects.metadata()?.modified()?;
+    for _ in 0..2 {
+        assert_eq!(save(&ws, "timer", None, None)?, origin);
+    }
+    assert_eq!(objects.metadata()?.modified()?, before);
+    assert_eq!(fs::read_dir(&objects)?.count(), original_count);
+    bay_history::restore(&ws, &origin, false, None)?;
+    assert_eq!(fs::read_dir(&objects)?.count(), original_count);
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    let id = save(&ws, "manual", None, None)?;
+    let points = list(&ws)?;
+    assert_eq!(points[0].tree_sha256, points[1].tree_sha256);
+    assert_eq!(fs::read_dir(&objects)?.count(), original_count + 1);
+    let packed = fs::read_dir(&objects)?
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .find(|entry| entry.metadata().unwrap().len() > data.len() as u64)
+        .unwrap()
+        .path();
+    let aside = tmp.path().join("withheld");
+    fs::rename(&packed, &aside)?;
+    verify(&ws, &origin)?;
+    assert!(verify(&ws, &id).is_err());
+    assert!(bay_history::verify_all(&ws).is_err());
+    assert!(bay_history::verified_points(&ws).is_err());
+    fs::rename(&aside, &packed)?;
+    assert_eq!(bay_history::verify_all(&ws)?, 2);
+    let impact = bay_history::reset_impact(&ws, None)?;
+    bay_history::reset(&ws, None, &impact.review)?;
+    assert!(packed.exists());
+    assert_eq!(fs::read_dir(&objects)?.count(), 1);
+    assert_eq!(
+        bay_history::saved_file(&ws, "origin", "file", data.len())?,
+        data
+    );
+    Ok(())
+}
+
+#[test]
+fn selected_restore_reads_each_side_in_its_own_layout_and_keeps_undo() -> Result<()> {
+    use bay_history::{BeforeRestore, selected_restore};
+    for (old, new) in [("chunked", "file"), ("file", "chunked")] {
+        let (tmp, ws) = workspace()?;
+        let file = ws.join("project/file");
+        let other = ws.join("project/other");
+        let data = |v| vec![v; (1 << 20) + 21];
+        set_layout(&ws, old)?;
+        fs::write(&file, data(1))?;
+        save(&ws, "origin", None, None)?;
+        set_layout(&ws, new)?;
+        let objects = ws.join("history/objects");
+        let untouched = objects.metadata()?.modified()?;
+        let same = selected_restore(&ws, "origin", "file", None)?;
+        selected_restore(&ws, "origin", "file", Some((&same, BeforeRestore::Skip)))?;
+        let plan = bay_history::preview(&ws, "origin")?;
+        bay_history::restore_reviewed(&ws, "origin", &plan, BeforeRestore::Skip)?;
+        assert!(bay_history::receipts(&ws)?.is_empty());
+        assert_eq!(objects.metadata()?.modified()?, untouched);
+        fs::write(&file, data(2))?;
+        assert!(bay_history::restore_reviewed(&ws, "origin", &plan, BeforeRestore::Skip).is_err());
+        assert_eq!(fs::read(&file)?, data(2));
+        fs::write(&other, data(3))?;
+        let plan = selected_restore(&ws, "origin", "file", None)?;
+        selected_restore(&ws, "origin", "file", Some((&plan, BeforeRestore::Skip)))?;
+        assert_eq!(fs::read(&file)?, data(1));
+        assert_eq!(fs::read(&other)?, data(3));
+        let receipt = bay_history::receipts(&ws)?.remove(0);
+        set_layout(&ws, old)?;
+        bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip)?;
+        assert_eq!(fs::read(&file)?, data(2));
+        assert_eq!(fs::read(&other)?, data(3));
+        fs::remove_file(&file)?;
+        let impact = bay_history::reset_impact(&ws, None)?;
+        bay_history::reset(&ws, None, &impact.review)?;
+        let output = tmp.path().join("prior");
+        private(&output)?;
+        bay_history::materialize_receipt(&ws, &receipt.id, &output)?;
+        assert_eq!(fs::read(output.join("file"))?, data(2));
+    }
+    Ok(())
+}
+
 #[test]
 fn old_points_keep_unknown_provenance_and_new_points_retain_their_own_lock() -> Result<()> {
     let (_tmp, ws) = workspace()?;

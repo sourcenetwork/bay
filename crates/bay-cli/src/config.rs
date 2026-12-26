@@ -92,6 +92,11 @@ pub(crate) struct Checkpoints {
     pub allow_pinning: bool,
     #[serde(default, skip_serializing_if = "bay_history::Compression::is_auto")]
     pub compression: bay_history::Compression,
+    #[serde(
+        default,
+        skip_serializing_if = "bay_history::Deduplication::is_chunked"
+    )]
+    pub deduplication: bay_history::Deduplication,
     #[serde(default)]
     pub interval_minutes: u64,
     // Omit enabled defaults so old approved locks retain their digest.
@@ -131,6 +136,7 @@ impl Checkpoints {
             "frequency": self.frequency, "retain": self.retain,
             "allow_pinning": self.allow_pinning,
             "compression": self.compression,
+            "deduplication": self.deduplication,
             "include_session": self.include_session,
             "include_attachments": self.include_attachments,
             "include_private_notes": self.include_private_notes,
@@ -189,12 +195,17 @@ impl std::fmt::Display for Checkpoints {
         }
         write!(
             f,
-            " · Pinning: {} · Compression: {}\nOMP/Pi conversations: {} · Attachments: {} · Private notes: {} · Encryption: {}",
+            " · Pinning: {} · Compression: {} · Deduplication: {}\nOMP/Pi conversations: {} · Attachments: {} · Private notes: {} · Encryption: {}",
             on(self.allow_pinning),
             if self.compression.is_auto() {
                 "auto"
             } else {
                 "off"
+            },
+            if self.deduplication.is_chunked() {
+                "chunked"
+            } else {
+                "file"
             },
             on(self.include_session),
             on(self.include_attachments),
@@ -785,7 +796,7 @@ impl Config {
         origins.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(
             Checkpoints::SESSION_FIELDS
                 .into_iter()
-                .chain(["checkpoints.compression"])
+                .chain(["checkpoints.compression", "checkpoints.deduplication"])
                 .filter(|key| !origins.contains_key(*key))
                 .map(|key| (key, "built-in")),
         )
@@ -810,14 +821,15 @@ impl Config {
     }
 }
 
-// Record only explicit session policy sources in locks. Otherwise resolving
+// Record only explicit policy sources for new fields in locks. Otherwise resolving
 // unchanged preferences would invalidate approvals and flag settings drift.
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
     origins.get(key).map(String::as_str).or_else(|| match key {
         "lifecycle.empty_preset"
         | "updates.approval"
         | "network.required"
-        | "checkpoints.compression" => Some("built-in"),
+        | "checkpoints.compression"
+        | "checkpoints.deduplication" => Some("built-in"),
         "lifecycle.empty_grace_seconds" => Some("lifecycle.empty_preset"),
         _ => Checkpoints::SESSION_FIELDS
             .contains(&key)
@@ -836,6 +848,7 @@ fn implicit_layer(key: &str) -> Option<serde_json::Value> {
         "lifecycle.idle_shutdown_minutes" | "checkpoints.interval_minutes" => Some(0.into()),
         "checkpoints.allow_pinning" => Some(enabled().into()),
         "checkpoints.compression" => Some("auto".into()),
+        "checkpoints.deduplication" => Some("chunked".into()),
         _ if Checkpoints::SESSION_FIELDS.contains(&key) => Some(enabled().into()),
         _ => None,
     }
@@ -1062,10 +1075,11 @@ pub(crate) fn explain_sources(
 fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
     let mut sources = serde_json::json!(saved);
     if let Some(origins) = sources.as_object_mut() {
-        for key in Checkpoints::SESSION_FIELDS
-            .into_iter()
-            .chain(["updates.approval", "checkpoints.compression"])
-        {
+        for key in Checkpoints::SESSION_FIELDS.into_iter().chain([
+            "updates.approval",
+            "checkpoints.compression",
+            "checkpoints.deduplication",
+        ]) {
             origins.entry(key).or_insert_with(|| "built-in".into());
         }
     }

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Take, Write};
 use std::path::Path;
 
 const MIN: u32 = 64 << 10;
@@ -64,10 +64,36 @@ impl Compression {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Deduplication {
+    #[default]
+    Chunked,
+    File,
+}
+
+impl Deduplication {
+    pub fn is_chunked(&self) -> bool {
+        *self == Self::Chunked
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Encoding {
+    pub compression: Compression,
+    pub deduplication: Deduplication,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Destination<'a> {
     pub dir: &'a Path,
-    pub compression: Compression,
+    pub encoding: Encoding,
+}
+
+enum Source<'a> {
+    File(&'a mut File),
+    Bytes(&'a [u8]),
 }
 
 pub(crate) struct Writer<'store> {
@@ -96,26 +122,85 @@ impl<'store> Writer<'store> {
                 chunks: vec![chunk],
             });
         }
-        self.capture_large(file, size)
+        self.capture_large(Source::File(file), size)
     }
 
-    fn capture_large<R>(&mut self, file: R, size: u64) -> Result<Content>
+    fn capture_large(&mut self, mut source: Source<'_>, size: u64) -> Result<Content> {
+        // Discover the address before staging anything: an unchanged large
+        // file must not require enough free space for another copy.
+        let content = match &mut source {
+            Source::File(file) => self.scan_large(&mut **file, size)?,
+            Source::Bytes(bytes) => self.scan_large(*bytes, size)?,
+        };
+        let Some(dest) = self
+            .directory
+            .filter(|d| content.packed(d.encoding.deduplication))
+        else {
+            return Ok(content);
+        };
+        let path = dest.dir.join(&content.sha256);
+        if path.try_exists()? {
+            return Ok(content);
+        }
+
+        let mut pack = disk::Pack::new(dest.dir)?;
+        if let Source::File(file) = &mut source {
+            file.rewind()?;
+        }
+        for chunk in &content.chunks {
+            let len = chunk.len as usize;
+            let raw = match &mut source {
+                Source::File(file) => {
+                    if self.small.len() < len {
+                        self.small.resize(len, 0);
+                    }
+                    let raw = &mut self.small[..len];
+                    file.read_exact(raw)?;
+                    check(
+                        disk::hash(raw) == chunk.sha256,
+                        "file changed during capture",
+                    )?;
+                    &*raw
+                }
+                Source::Bytes(bytes) => {
+                    let (raw, tail) = bytes.split_at(len);
+                    *bytes = tail;
+                    raw
+                }
+            };
+            encode(
+                raw,
+                dest.encoding.compression,
+                &mut self.encoder,
+                FrameTarget::Pack(&mut pack),
+            )?;
+        }
+        if let Source::File(file) = source {
+            check(
+                file.read(&mut [0])? == 0,
+                "file size changed during capture",
+            )?;
+        }
+        pack.finish(&path)?;
+        Ok(content)
+    }
+
+    fn scan_large<R>(&mut self, file: R, size: u64) -> Result<Content>
     where
         R: Read,
     {
+        let directory = self
+            .directory
+            .filter(|d| d.encoding.deduplication.is_chunked());
         let mut total = 0;
         let mut hash = Sha256::new();
         let mut chunks = Vec::new();
         for chunk in StreamCDC::new(file, MIN, AVERAGE, MAX) {
             let data = chunk?.data;
             total += data.len() as u64;
+            check(total <= size, "file size changed during capture")?;
             hash.update(&data);
-            chunks.push(store(
-                self.directory,
-                &mut self.encoder,
-                &data,
-                Space::Files,
-            )?);
+            chunks.push(store(directory, &mut self.encoder, &data, Space::Files)?);
         }
         check(total == size, "file size changed during capture")?;
         Ok(Content {
@@ -136,7 +221,7 @@ fn store(
         sha256: disk::hash(raw),
         len: raw.len() as u32,
     };
-    let Some(Destination { dir, compression }) = dir else {
+    let Some(Destination { dir, encoding }) = dir else {
         return Ok(chunk);
     };
     let path = dir.join(space.key(&chunk.sha256).as_ref());
@@ -144,11 +229,30 @@ fn store(
     if path.try_exists()? {
         return Ok(chunk);
     }
+    encode(
+        raw,
+        encoding.compression,
+        encoder,
+        FrameTarget::Object(&path),
+    )?;
+    Ok(chunk)
+}
+
+enum FrameTarget<'a> {
+    Object(&'a Path),
+    Pack(&'a mut disk::Pack),
+}
+
+fn encode(
+    raw: &[u8],
+    compression: Compression,
+    encoder: &mut Option<zstd::bulk::Compressor<'static>>,
+    target: FrameTarget<'_>,
+) -> Result<()> {
     let mut codec = RAW;
     let mut data = raw;
     let compressed;
-    if space == Space::Files
-        && compression.is_auto()
+    if compression.is_auto()
         && raw.len() > 48
         && ![
             b"PK\x03\x04".as_slice(),
@@ -170,52 +274,71 @@ fn store(
             data = &compressed;
         }
     }
+    let len = (raw.len() as u32).to_le_bytes();
     let stored = (data.len() as u32).to_le_bytes();
-    disk::write_file(
-        &path,
-        &[b"BAY1", &[codec], &chunk.len.to_le_bytes(), &stored, data],
-        false,
-    )?;
-    Ok(chunk)
+    let parts: &[&[u8]] = &[b"BAY1", &[codec], &len, &stored, data];
+    match target {
+        FrameTarget::Object(path) => disk::write_file(path, parts, false),
+        FrameTarget::Pack(pack) => pack.append(parts),
+    }
 }
 
-impl Chunk {
-    fn read(&self, dir: &Path, space: Space) -> Result<Vec<u8>> {
+// An ordinary object contains exactly one frame. A packed file contains one
+// per descriptor, including repeated chunks, in manifest order.
+struct Frames {
+    input: Take<File>,
+    size: u64,
+}
+
+impl Frames {
+    fn open(path: &Path, limit: u64) -> Result<Self> {
+        let (file, size) = disk::open_file(path, limit)?;
+        Ok(Self {
+            input: file.take(size),
+            size,
+        })
+    }
+
+    fn read<'a>(&mut self, chunk: &Chunk, encoded: &'a mut Vec<u8>) -> Result<Cow<'a, [u8]>> {
+        let mut header = [0; HEADER];
+        self.input.read_exact(&mut header)?;
+        let stored = u32::from_le_bytes(header[9..13].try_into().unwrap());
         check(
-            disk::valid_hash(&self.sha256) && self.len <= MAX,
-            "invalid chunk address or length",
-        )?;
-        let bytes = disk::read_file(
-            &dir.join(space.key(&self.sha256).as_ref()),
-            HEADER + self.len as usize,
-        )?;
-        check(
-            bytes.len() >= HEADER
-                && &bytes[..4] == b"BAY1"
-                && bytes[5..9] == self.len.to_le_bytes()
-                && bytes[9..13] == ((bytes.len() - HEADER) as u32).to_le_bytes(),
+            &header[..4] == b"BAY1"
+                && header[5..9] == chunk.len.to_le_bytes()
+                && stored <= chunk.len,
             "bad checkpoint object header",
         )?;
-        let encoded = &bytes[HEADER..];
-        let (data, offset) = match bytes[4] {
-            RAW => (bytes, HEADER),
+        if encoded.len() < stored as usize {
+            encoded.resize(stored as usize, 0);
+        }
+        let encoded = &mut encoded[..stored as usize];
+        self.input.read_exact(encoded)?;
+        let raw = match header[4] {
+            RAW => Cow::Borrowed(&*encoded),
             ZSTD => {
                 check(
-                    encoded.len() < self.len as usize
+                    stored < chunk.len
                         && zstd::zstd_safe::find_frame_compressed_size(encoded)
                             == Ok(encoded.len()),
                     "invalid Zstandard frame",
                 )?;
-                (zstd::bulk::decompress(encoded, self.len as usize)?, 0)
+                Cow::Owned(zstd::bulk::decompress(encoded, chunk.len as usize)?)
             }
             _ => return Err(crate::Error::Invalid("unknown checkpoint codec")),
         };
-        let raw = &data[offset..];
         check(
-            raw.len() == self.len as usize && disk::hash(raw) == self.sha256,
+            raw.len() == chunk.len as usize && disk::hash(&raw) == chunk.sha256,
             "object checksum or length mismatch",
         )?;
-        Ok(data)
+        Ok(raw)
+    }
+
+    fn finish(&self) -> Result<()> {
+        check(
+            self.input.limit() == 0 && self.input.get_ref().metadata()?.len() == self.size,
+            "history file changed during read or contains trailing data",
+        )
     }
 }
 
@@ -248,7 +371,8 @@ impl Content {
     pub(crate) fn capture_bytes(dest: Destination<'_>, bytes: &[u8]) -> Result<Self> {
         let dir = dest.dir;
         if bytes.len() > MAX as usize {
-            let content = Writer::new(Some(dest)).capture_large(bytes, bytes.len() as u64)?;
+            let content =
+                Writer::new(Some(dest)).capture_large(Source::Bytes(bytes), bytes.len() as u64)?;
             disk::private_dir(dir)?.sync_all()?;
             return Ok(content);
         }
@@ -264,7 +388,10 @@ impl Content {
     pub fn capture_ciphertext(dir: &Path, bytes: &[u8]) -> Result<Self> {
         let dest = Destination {
             dir,
-            compression: Compression::Off,
+            encoding: Encoding {
+                compression: Compression::Off,
+                ..Encoding::default()
+            },
         };
         let capture = |raw: &[u8]| store(Some(dest), &mut None, raw, Space::Sessions);
         let chunks = if bytes.starts_with(FRAMED_SESSION) {
@@ -296,24 +423,56 @@ impl Content {
         })
     }
 
-    pub fn stream<W>(&self, dir: &Path, out: W) -> Result<()>
+    pub fn packed(&self, deduplication: Deduplication) -> bool {
+        deduplication == Deduplication::File && self.size > MAX as u64
+    }
+
+    pub fn stream<W>(&self, dir: &Path, deduplication: Deduplication, out: W) -> Result<()>
     where
         W: Write,
     {
-        self.stream_from(dir, Space::Files, out)
+        if !self.packed(deduplication) {
+            return self.stream_from(dir, Space::Files, out);
+        }
+        check(
+            disk::valid_hash(&self.sha256),
+            "invalid packed file address",
+        )?;
+        let headers = (self.chunks.len() as u64).saturating_mul(HEADER as u64);
+        let pack = Frames::open(&dir.join(&self.sha256), self.size.saturating_add(headers))?;
+        self.stream_chunks(dir, Space::Files, Some(pack), out)
     }
 
-    pub fn stream_from<W>(&self, dir: &Path, space: Space, mut out: W) -> Result<()>
+    pub fn stream_from<W>(&self, dir: &Path, space: Space, out: W) -> Result<()>
+    where
+        W: Write,
+    {
+        self.stream_chunks(dir, space, None, out)
+    }
+
+    fn stream_chunks<W>(
+        &self,
+        dir: &Path,
+        space: Space,
+        mut pack: Option<Frames>,
+        mut out: W,
+    ) -> Result<()>
     where
         W: Write,
     {
         check(!self.chunks.is_empty(), "missing file content")?;
+        let mut encoded = Vec::new();
+        let packed = pack.is_some();
         let mut hash = Sha256::new();
         let mut remaining = self.size;
         // Adjacent references to the same immutable object need one verified
         // read, but every occurrence contributes to the ordered file digest.
-        for run in self.chunks.chunk_by(PartialEq::eq) {
+        for run in self.chunks.chunk_by(|a, b| !packed && a == b) {
             let chunk = &run[0];
+            check(
+                disk::valid_hash(&chunk.sha256) && chunk.len <= MAX,
+                "invalid chunk address or length",
+            )?;
             let length = (chunk.len as u64)
                 .checked_mul(run.len() as u64)
                 .ok_or(crate::Error::Invalid("invalid chunk lengths"))?;
@@ -321,15 +480,30 @@ impl Content {
                 (chunk.len > 0 || self.size == 0 && self.chunks.len() == 1) && length <= remaining,
                 "invalid chunk lengths",
             )?;
-            let bytes = chunk.read(dir, space)?;
-            let raw = &bytes[bytes.len() - chunk.len as usize..];
+            let mut single;
+            let frames = if let Some(pack) = &mut pack {
+                pack
+            } else {
+                single = Frames::open(
+                    &dir.join(space.key(&chunk.sha256).as_ref()),
+                    HEADER as u64 + chunk.len as u64,
+                )?;
+                &mut single
+            };
+            let raw = frames.read(chunk, &mut encoded)?;
+            if !packed {
+                frames.finish()?;
+            }
             for _ in run {
                 if self.chunks.len() > 1 {
-                    hash.update(raw);
+                    hash.update(&raw);
                 }
-                out.write_all(raw)?;
+                out.write_all(&raw)?;
             }
             remaining -= length;
+        }
+        if let Some(pack) = pack {
+            pack.finish()?;
         }
         let valid = if self.chunks.len() == 1 {
             self.sha256 == self.chunks[0].sha256
@@ -340,5 +514,108 @@ impl Content {
             remaining == 0 && valid,
             "reconstructed file checksum or length mismatch",
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io;
+    use std::os::unix::fs::MetadataExt;
+
+    fn destination(dir: &Path, compression: Compression) -> Destination<'_> {
+        Destination {
+            dir,
+            encoding: Encoding {
+                compression,
+                deduplication: Deduplication::File,
+            },
+        }
+    }
+
+    #[test]
+    fn file_dedup_keeps_descriptors_and_reuses_the_whole_object() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("objects");
+        disk::mkdir(&dir)?;
+        let path = tmp.path().join("source");
+        let mut data = vec![42; 2 * MAX as usize];
+        data.push(7);
+        fs::write(&path, &data)?;
+        let size = data.len() as u64;
+        let expected = Writer::new(None).capture(&mut File::open(&path)?, size)?;
+        let mut writer = Writer::new(Some(destination(&dir, Compression::Off)));
+        let saved = writer.capture(&mut File::open(path)?, size)?;
+        assert_eq!(saved, expected);
+        let object = dir.join(&saved.sha256);
+        let stored = object.metadata()?;
+        assert_eq!(stored.len(), size + (saved.chunks.len() * HEADER) as u64);
+        assert_eq!(stored.mode() & 0o777, 0o400);
+        let again = Content::capture_bytes(destination(&dir, Compression::Auto), &data)?;
+        assert_eq!(again, saved);
+        assert_eq!(object.metadata()?.ino(), stored.ino());
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        let mut restored = Vec::new();
+        saved.stream(&dir, Deduplication::File, &mut restored)?;
+        assert_eq!(restored, data);
+
+        let small = &data[..MAX as usize];
+        let ordinary = Content::capture_bytes(destination(&dir, Compression::Auto), small)?;
+        restored.clear();
+        ordinary.stream(&dir, Deduplication::Chunked, &mut restored)?;
+        assert_eq!(restored, small);
+        Ok(())
+    }
+
+    #[test]
+    fn packed_frames_require_exact_order_lengths_and_end_of_file() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().join("objects");
+        disk::mkdir(&dir)?;
+        let mut data = vec![0; MAX as usize];
+        data.extend_from_slice(b"tail");
+        let mut content = Content::capture_bytes(destination(&dir, Compression::Auto), &data)?;
+        let path = dir.join(&content.sha256);
+        let mut encoded = fs::read(&path)?;
+        assert!(encoded.len() < data.len());
+        let verify = |c: &Content| c.stream(&dir, Deduplication::File, io::sink());
+        verify(&content)?;
+        content.chunks.reverse();
+        assert!(verify(&content).is_err());
+        content.chunks.reverse();
+        let alias = tmp.path().join("alias");
+        fs::hard_link(&path, &alias)?;
+        assert!(verify(&content).is_err());
+        fs::remove_file(alias)?;
+
+        let reject = |parts: &[&[u8]]| -> Result<()> {
+            fs::remove_file(&path)?;
+            disk::write_file(&path, parts, false)?;
+            assert!(verify(&content).is_err());
+            Ok(())
+        };
+        reject(&[&encoded, b"x"])?;
+        reject(&[&encoded[..encoded.len() - 1]])?;
+        *encoded.last_mut().unwrap() ^= 1;
+        reject(&[&encoded])?;
+        *encoded.last_mut().unwrap() ^= 1;
+        encoded[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+        reject(&[&encoded])?;
+        Ok(())
+    }
+
+    #[test]
+    fn packed_capture_rejects_short_or_growing_input_without_staging() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut file = tempfile::tempfile()?;
+        let size = MAX as u64 + 2;
+        file.set_len(size)?;
+        let mut writer = Writer::new(Some(destination(tmp.path(), Compression::Off)));
+        assert!(writer.capture(&mut file, size + 1).is_err());
+        file.rewind()?;
+        assert!(writer.capture(&mut file, size - 1).is_err());
+        assert_eq!(fs::read_dir(tmp.path())?.count(), 0);
+        Ok(())
     }
 }

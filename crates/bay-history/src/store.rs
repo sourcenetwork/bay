@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 struct Verification {
-    previous: [String; 2],
+    previous: [(String, crate::Deduplication); 2],
     files: VerifiedFiles,
 }
 
@@ -377,13 +377,16 @@ impl Manifest {
         self.tree.iter().chain(self.host.iter())
     }
 
-    // Only after check_trees recomputes both digests. Identical entry maps
-    // address the same immutable objects, even when the roots differ. Do not
-    // collapse either side for extraction, coverage or logical accounting.
+    // Only after check_trees recomputes both digests. Identical entries
+    // may still address different physical layouts.
     fn distinct_host(&self) -> Option<&Tree> {
-        self.host
-            .as_ref()
-            .filter(|_| self.host_sha256 != self.tree_sha256)
+        self.host.as_ref().filter(|host| {
+            self.host_sha256 != self.tree_sha256
+                || self
+                    .tree
+                    .as_ref()
+                    .is_none_or(|tree| tree.deduplication != host.deduplication)
+        })
     }
 
     pub fn session_space(&self) -> Space {
@@ -481,7 +484,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            matches!(self.version, 1..=5)
+            matches!(self.version, 1..=6)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -798,18 +801,30 @@ impl Store {
         })
     }
 
-    pub(crate) fn deployment(&self) -> Result<(Option<crate::Provenance>, crate::Compression)> {
+    pub(crate) fn deployment(
+        &self,
+    ) -> Result<(Option<crate::Provenance>, crate::object::Encoding)> {
         crate::Provenance::capture(&self.ws, &self.state.workspace, self.state.version >= 5)
     }
 
     pub(crate) fn destination(
         &self,
-        compression: crate::Compression,
+        encoding: crate::object::Encoding,
     ) -> crate::object::Destination<'_> {
         crate::object::Destination {
             dir: &self.objects,
-            compression,
+            encoding,
         }
+    }
+
+    pub(crate) fn fence_layout(&mut self, tree: &Tree) {
+        if !tree.deduplication.is_chunked() {
+            self.state.version = self.state.version.max(6);
+        }
+    }
+
+    pub(crate) fn supports_layout(&self, tree: &Tree) -> bool {
+        tree.deduplication.is_chunked() || self.state.version >= 6
     }
 
     // Mark an unfinished capture before creating immutable objects. Unreachable
@@ -861,6 +876,16 @@ impl Store {
                 && !self.ws.starts_with(host),
             "host must be a canonical, independent root",
         )
+    }
+
+    fn latest_workspace(&self) -> Result<Option<Manifest>> {
+        for (index, _) in self.retained().rev() {
+            let last = self.load(index)?;
+            if last.tree.is_some() {
+                return Ok(Some(last));
+            }
+        }
+        Ok(None)
     }
 
     pub fn retained(&self) -> impl DoubleEndedIterator<Item = (usize, &str)> {
@@ -942,6 +967,7 @@ impl Store {
                 && m.session.as_ref().is_none_or(|session| {
                     (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
                 })
+                && m.trees().all(|tree| self.supports_layout(tree))
                 && m.tree.is_some() == m.tree_sha256.is_some()
                 && m.host.is_some() == m.host_sha256.is_some()
                 && m.workspace == self.state.workspace
@@ -982,8 +1008,8 @@ impl Store {
         Ok(m)
     }
 
-    // Under this one store lock, identical entry maps reference the exact
-    // same immutable file objects. Always revalidate manifest provenance
+    // Under this store lock, identical entry maps and layouts reference
+    // the same immutable file objects. Always revalidate manifest provenance
     // and both computed tree digests. Never reuse session verification.
     fn verify_snapshot(&self, m: &Manifest, pass: &mut Verification) -> Result<()> {
         Self::check_trees(m)?;
@@ -993,9 +1019,10 @@ impl Store {
         ];
         for (slot, (tree, digest)) in pass.previous.iter_mut().zip(sides) {
             if let (Some(tree), Some(digest)) = (tree, digest) {
-                if slot != digest {
+                if slot.0 != *digest || slot.1 != tree.deduplication {
                     tree.verify_files(&self.objects, Some(&mut pass.files))?;
-                    slot.clone_from(digest);
+                    slot.0.clone_from(digest);
+                    slot.1 = tree.deduplication;
                 }
             }
         }
@@ -1105,7 +1132,10 @@ impl Store {
     fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {
         if m.provenance.is_some() {
             // Fence old index-only writers before publishing an extended manifest.
-            self.state.version = 5;
+            self.state.version = self.state.version.max(5);
+            for tree in m.trees() {
+                self.fence_layout(tree);
+            }
         } else {
             check(self.state.version < 5, "missing checkpoint deployment lock")?;
         }
@@ -1213,31 +1243,50 @@ impl Store {
         if let Some(review) = review {
             review.check_directories(&self.ws, host)?;
         }
-        let (provenance, compression) = self.deployment()?;
-        let dest = self.destination(compression);
+        let (provenance, encoding) = self.deployment()?;
+        let last = if cause == "timer" {
+            self.latest_workspace()?
+        } else {
+            None
+        };
+        if let Some(previous) = &last {
+            // After a layout change, an unchanged timer must not require
+            // space to stage a second physical copy on every tick.
+            if previous.workspace_tree()?.deduplication != encoding.deduplication
+                && session.matches(previous)
+            {
+                let mut watch = ChangeWatch::new();
+                let (tree, scan) = self.scan_workspace(None, &mut watch)?;
+                if previous.tree_sha256.as_ref() == Some(&tree.digest()?) {
+                    Self::check_trees(previous)?;
+                    self.check_objects(previous, std::io::sink())?;
+                    scan.recheck(&crate::original::project(&self.ws)?, &tree)?;
+                    watch.check()?;
+                    return Ok(previous.id.clone());
+                }
+            }
+        }
+        let dest = self.destination(encoding);
         self.begin_capture()?;
         let mut watch = ChangeWatch::new();
         let (tree, workspace_scan) = if host_only {
             (None, None)
         } else {
-            let (tree, scan) = self.scan_workspace(dest, &mut watch)?;
+            let (tree, scan) = self.scan_workspace(Some(dest), &mut watch)?;
             (Some(tree), Some(scan))
         };
         let tree_sha256 = tree.as_ref().map(Tree::digest).transpose()?;
-        if cause == "timer" {
-            for (index, _) in self.retained().rev() {
-                let last = self.load(index)?;
-                if last.tree.is_none() {
-                    continue;
-                }
-                if last.tree_sha256 == tree_sha256 && session.matches(&last) {
-                    Self::check_trees(&last)?;
-                    self.check_objects(&last, std::io::sink())?;
-                    watch.check()?;
-                    self.finish_capture()?;
-                    return Ok(last.id);
-                }
-                break;
+        if let Some(last) = last {
+            if last.tree_sha256 == tree_sha256 && session.matches(&last) {
+                check(
+                    last.workspace_tree()?.deduplication == encoding.deduplication,
+                    "workspace changed during timer comparison",
+                )?;
+                Self::check_trees(&last)?;
+                self.check_objects(&last, std::io::sink())?;
+                watch.check()?;
+                self.finish_capture()?;
+                return Ok(last.id);
             }
         }
         let (paired, host_scan) = host
@@ -1346,7 +1395,7 @@ impl Store {
 
     fn scan_workspace(
         &self,
-        dest: crate::object::Destination<'_>,
+        dest: Option<crate::object::Destination<'_>>,
         watch: &mut ChangeWatch,
     ) -> Result<(Tree, Inventory)> {
         let project = crate::original::project(&self.ws)?;
@@ -1354,7 +1403,7 @@ impl Store {
             disk::mount(&project)? == disk::mount(&self.ws)?,
             "project is an unaccounted mount",
         )?;
-        let (tree, scan) = Tree::capture(&project, dest, watch)?;
+        let (tree, scan) = Tree::watched(&project, dest, watch)?;
         if project != self.ws.join("project") {
             let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
             check(

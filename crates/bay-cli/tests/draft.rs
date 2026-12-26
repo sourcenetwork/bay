@@ -141,6 +141,77 @@ fn compression_changes_only_new_approved_objects_and_keeps_mixed_history_readabl
 }
 
 #[test]
+fn file_deduplication_uses_only_approved_settings_and_restores_offline() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let parent = f._dir.path();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    let data = vec![23; (1 << 20) + 19];
+    fs::write(f.src.join("large"), &data).unwrap();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let initial = read(&prefs);
+    let write = |value: &str| {
+        fs::write(
+            &prefs,
+            format!("{initial}\n[checkpoints]\ndeduplication='{value}'\n"),
+        )
+        .unwrap()
+    };
+    write("unknown");
+    f.bad(&["config", "refresh", "-n"]);
+    write("file");
+    let change = f.json(&["config", "explain", "checkpoints.deduplication"]);
+    assert_eq!(change["active"], "chunked");
+    assert_eq!(change["candidate"], "file");
+    assert_eq!(change["without_override"]["value"], "chunked");
+    let packed = ws
+        .join("history/objects")
+        .join(format!("{:x}", Sha256::digest(&data)));
+    f.ok(&["checkpoint"]);
+    assert!(!packed.exists());
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    let hash = preview
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    f.ok(&["config", "refresh", "--confirm", hash]);
+    f.ok(&["checkpoint"]);
+    assert!(packed.metadata().unwrap().len() < data.len() as u64);
+    f.ok(&["checkpoint", "verify", "--all"]);
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../archive"]);
+    fs::rename(&f.root, parent.join("source-registry")).unwrap();
+    fs::rename(&f.src, parent.join("offline")).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    f.ok(&["init"]);
+    let args = ["fork", "cold", "--key", "../key", "../archive"];
+    let review = f.json(&[&args[..], &["-n"]].concat());
+    assert_eq!(review["fork"]["checkpoint_policy"]["deduplication"], "file");
+    let id = f.ok(&[
+        &args[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(
+        f.json(&["plan", "cold"])["checkpoints"]["deduplication"],
+        "file"
+    );
+    f.ok(&["checkpoint", "verify", "--all", "--id", "cold"]);
+    assert_eq!(
+        f.json(&["ancestry", "--verify", "--id", "cold"])["verified_points"],
+        3
+    );
+    assert_eq!(
+        fs::read(f.root.join("workspaces").join(id).join("project/large")).unwrap(),
+        data
+    );
+}
+
+#[test]
 fn checkpoint_provenance_follows_approved_deployment_not_unreviewed_edits() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();

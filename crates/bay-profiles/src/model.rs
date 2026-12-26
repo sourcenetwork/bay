@@ -276,6 +276,7 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                         })
                 }),
                 ("checkpoints", "compression") => matches!(text, "auto" | "off"),
+                ("checkpoints", "deduplication") => matches!(text, "chunked" | "file"),
                 ("checkpoints", "frequency") => {
                     matches!(text, "minimal" | "manual" | "balanced" | "frequent")
                 }

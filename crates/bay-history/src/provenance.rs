@@ -25,12 +25,7 @@ struct Lock {
     workspace: Workspace,
     barrier: Barrier,
     #[serde(default)]
-    checkpoints: Checkpoints,
-}
-#[derive(Default, Deserialize)]
-struct Checkpoints {
-    #[serde(default)]
-    compression: crate::Compression,
+    checkpoints: crate::object::Encoding,
 }
 #[derive(Deserialize)]
 struct Workspace {
@@ -62,10 +57,10 @@ impl Provenance {
         ws: &Path,
         workspace: &str,
         required: bool,
-    ) -> Result<(Option<Self>, crate::Compression)> {
+    ) -> Result<(Option<Self>, crate::object::Encoding)> {
         let Some((lock, bytes)) = deployment(ws, workspace)? else {
             check(!required, "missing checkpoint deployment lock")?;
-            return Ok((None, crate::Compression::Auto));
+            return Ok((None, crate::object::Encoding::default()));
         };
         let invalid = || Error::Invalid("invalid checkpoint deployment metadata");
         let image_sha256 = match lock.barrier.kind.as_str() {
@@ -88,7 +83,7 @@ impl Provenance {
             lock_sha256: disk::hash(&bytes),
         };
         check(record.valid(), "unsupported checkpoint deployment metadata")?;
-        Ok((Some(record), lock.checkpoints.compression))
+        Ok((Some(record), lock.checkpoints))
     }
 }
 
