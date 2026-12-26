@@ -493,6 +493,19 @@ pub fn session_bytes(ws: &Path, id: &str) -> Result<Vec<u8>> {
     store.read_session(&store.checked_manifest(id)?)
 }
 
+impl Point {
+    /// Use the exact manifest shown in History, including when Reset has
+    /// since reused the display ID "origin".
+    pub fn selected_session(&self, ws: &Path) -> Result<Vec<u8>> {
+        let store = Store::read(ws)?;
+        check(
+            store.manifest_digest(&self.id)? == self.manifest_sha256,
+            "checkpoint changed; reload History",
+        )?;
+        store.read_session(&store.checked_manifest(&self.id)?)
+    }
+}
+
 type SessionFilter = fn(&[u8]) -> bool;
 
 /// Return the newest retained ciphertext matching the requested custody.

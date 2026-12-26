@@ -399,12 +399,28 @@ fn managed_verification_after_live_loss_authenticates_only_saved_bytes() {
     };
     assert_eq!(check(&point)["verified_sessions"], 1);
     assert_eq!(check("--all")["verified_points"], 2);
+    let browse = [
+        "checkpoint",
+        "browse",
+        &point,
+        "--conversation",
+        "--id",
+        &uuid,
+    ];
+    let saved = f.json(&browse);
+    assert_eq!(saved["checkpoint"], point);
+    assert_eq!(saved["inventory"]["private_note_bytes"], 12);
+    assert!(saved["recorded_stop_reason"].is_null());
+    assert!(!saved.to_string().contains("private transcript"));
+    f.bad(&[&browse[..], &["--host"]].concat());
+    f.bad(&[&browse[..], &["--text", "hello"]].concat());
     f.bad(&external);
     f.bad(&["restore", &point, "--session-only", "-n", "--id", &uuid]);
     assert!(!journal.exists());
     fs::remove_file(&key).unwrap();
     fs::write(&key, [0; 32]).unwrap();
     fs::set_permissions(&key, fs::Permissions::from_mode(0o400)).unwrap();
+    f.bad(&browse);
     f.bad(&[
         "checkpoint",
         "verify",
@@ -930,6 +946,29 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     let fork_id = result["fork"].as_str().unwrap();
     let fork = f.root.join("workspaces").join(fork_id);
     assert_eq!(read(&fork.join("project/hello")), "original");
+    let browse = [
+        "checkpoint",
+        "browse",
+        "origin",
+        "--conversation",
+        "--id",
+        fork_id,
+    ];
+    let missing = f.run(&browse);
+    assert!(
+        !missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("--adapter")
+    );
+    for args in [
+        &["--adapter", "pi"][..],
+        &["--cwd", "project:/"],
+        &["--adapter", "omp", "--cwd", "project:/"],
+        &["--adapter", "pi", "--cwd", "project:/other"],
+    ] {
+        f.bad(&[&browse[..], args].concat());
+    }
+    let saved = f.json(&[&browse[..], &["--adapter", "pi", "--cwd", "project:/"]].concat());
+    assert_eq!(saved["adapter"], "pi");
+    assert_eq!(saved["inventory"]["private_note_bytes"], 12);
     let witness = f.root.join("key-identities").join(fork_id);
     fs::remove_file(&witness).unwrap();
     assert_eq!(read(&project), "later");
@@ -5297,6 +5336,17 @@ fn fork_approval_includes_destination_defaults_even_with_deferred_images() {
             fresh["fork"]["defaults_sha256"]
         );
     }
+}
+
+#[test]
+fn browse_checkpoint_without_a_conversation_does_not_suggest_an_adapter() {
+    let f = Fixture::new();
+    f.enroll();
+    let absent = f.run(&["checkpoint", "browse", "origin", "--conversation"]);
+    assert!(
+        !absent.status.success()
+            && String::from_utf8_lossy(&absent.stderr).contains("no session component")
+    );
 }
 
 #[test]

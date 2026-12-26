@@ -815,6 +815,12 @@ pub(crate) fn budget_limit(amount: &str) -> Result<Option<u64>> {
 #[derive(clap::Parser)]
 struct Browse {
     id: String,
+    #[arg(long,conflicts_with_all=["host","text"])]
+    conversation: bool,
+    #[arg(long,requires_all=["conversation","cwd"],value_parser=["omp","pi"])]
+    adapter: Option<String>,
+    #[arg(long,requires_all=["conversation","adapter"])]
+    cwd: Option<String>,
     #[arg(long)]
     host: bool,
     #[arg(long)]
@@ -825,6 +831,16 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
     use clap::Parser;
     use std::io::Write;
     let request = Browse::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
+    if request.conversation {
+        return output(&crate::sealed::session::journal(
+            root,
+            ws,
+            &request.id,
+            generation,
+            None,
+            request.adapter.as_deref().zip(request.cwd.as_deref()),
+        )?);
+    }
     let guard = runtime::inspect_stopped(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
@@ -1106,7 +1122,7 @@ fn verify_entry(ws: &Path, cfg: &Config) -> Result<()> {
         ));
     };
     let (inventory, recorded_stop_reason) =
-        bay_entry::snapshot_inspection(&data).map_err(redacted)?;
+        bay_entry::snapshot_inspection(&data, kind, &cfg.entry.path()?).map_err(redacted)?;
     output(&serde_json::json!({
         "workspace":cfg.id, "generation":cfg.generation, "adapter":kind, "id":id,
         "verified":"conversation_package", "inventory":inventory,

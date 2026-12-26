@@ -414,6 +414,10 @@ bay checkpoint browse POINT --text src/main.rs
 
 Bay verifies the checkpoint before displaying it. No fallback to current files. `--text` can reveal private data in scrollback; it prints one escaped line for an independent UTF-8 file up to 64 KiB without NUL. Use the original project-relative path, not the escaped display spelling. Links and Git administration files are excluded from text inspection. Add `--host` to read only the saved host side. Neither view decrypts conversations or extracts files.
 
+**Did the last reply finish?** On a stopped Bay, `bay checkpoint browse POINT --conversation` or History → **J** explicitly authenticates one saved managed OMP or Pi conversation without starting Restore. It shows package sizes, versions and the recorded stop reason on the journal's last branch, not prompts, replies or error text. Even `stop` is a journal claim, not proof of completion. No current transcript is needed, nothing is imported and no request is retried. Use **D** separately to check file changes.
+
+If the Bay now opens a shell or uses a different adapter or folder, supply the original context: `bay checkpoint browse origin --conversation --adapter pi --cwd project:/ --id UUID`. Both flags are required together and must authenticate against the saved package. For an external key use `bay restore POINT --session-only -n --key FILE` with the original context instead.
+
 **Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
 
 ```sh

@@ -617,6 +617,20 @@ def mixed_history(bay, base, env, run):
     preview = run('restore', saved, '--session-only', '--id', ident, '-n')
     assert json.loads(preview)['recorded_stop_reason'] == 'error' and b'private-' not in preview
     path.rename(base / 'withheld')
+    report = run('checkpoint', 'browse', saved, '--conversation', '--id', ident)
+    assert json.loads(report)['recorded_stop_reason'] == 'error' and b'private-' not in report
+    panel = Console(bay, other, dict(env, NO_COLOR='1'), '--id', ident)
+    try:
+        panel.step(None, QUIT)
+        panel.resize(60, 12)
+        panel.step(b'h', b'BAY / History', saved)
+        frame = panel.step(b'J', b'Saved journal', b'Recorded stop reason: error',
+                           b'Last turn: outcome unknown', b'Changed files: not checked', BACK)
+        assert b'private-' not in frame and neighbor not in frame and sid.encode() not in frame
+        panel.step(ESC, b'BAY / History', saved)
+    finally:
+        panel.abort()
+    assert not path.exists() and not list(sessions.glob('*.jsonl'))
     missed = run('checkpoint', '--id', ident, '--label', 'missing')
     marker.write_text('after')
     before = run('checkpoint', 'list', '--id', ident)

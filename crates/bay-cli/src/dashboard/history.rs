@@ -283,7 +283,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
              v   Verify saved contents.\n",
         );
         if point.session {
-            keys.push_str("r   Preview Conversation only to inspect the recorded stop reason. Cancel to avoid importing.\n");
+            keys.push_str("J   Inspect managed journal metadata. No import or selection change.\n");
         }
         if point.pinned {
             keys.push_str("p   Review unpinning and possible expiration.\n");
@@ -450,6 +450,28 @@ fn browse(root: &Path, row: &Value, ws: &Path, point: &Point, op: char) -> Resul
     pager(&title, &content)
 }
 
+fn journal(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
+    let cfg = current(root, row)?;
+    let review = crate::sealed::session::journal(
+        root,
+        ws,
+        &point.id,
+        Some(cfg.generation),
+        Some(point),
+        None,
+    )?;
+    pager(
+        "History / Saved journal",
+        &format!(
+            "Checkpoint: {}\nSaved: authenticated {} conversation\nRecorded stop reason: {}\nLast turn: outcome unknown. No request was sent.\nChanged files: not checked. Use D to compare saves.\nNo import or selection change.\n\nPackage sizes and versions:\n{}",
+            review.checkpoint,
+            review.adapter,
+            review.recorded_stop_reason.unwrap_or("unknown"),
+            serde_json::to_string_pretty(&review.inventory)?
+        ),
+    )
+}
+
 fn inspect(p: &Point, mut summary: String) -> Result<()> {
     writeln!(
         summary,
@@ -493,6 +515,7 @@ fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
     for (available, hint) in [
         (review, "  c save"),
         (review && point.tree_sha256.is_some(), "  r restore"),
+        (stopped && point.session, "  J journal"),
         (review, "  C named save"),
         (stopped, "  v verify"),
         (true, "  s storage"),
@@ -900,6 +923,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char('s') => {
                 if let Err(e) = storage(&ws) {
                     message = format!(" Storage unavailable: {e}");
+                }
+            }
+            KeyCode::Char('J') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                if !points[at].session {
+                    message = " No saved conversation at this checkpoint.".into();
+                } else if let Err(error) = journal(root, row, &ws, &points[at]) {
+                    message = format!(" Journal unavailable: {error}");
                 }
             }
             KeyCode::Char('v') => {

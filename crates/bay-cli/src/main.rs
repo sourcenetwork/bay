@@ -111,6 +111,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
+  bay checkpoint browse ID --conversation [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
   bay checkpoint list [--cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]
   bay checkpoint diff ID [--parent | --paired | TO [--host]]   compare current or saved files

@@ -37,7 +37,8 @@ fn recorded_reason_follows_the_last_branch_without_echoing_untrusted_fields() ->
             }
             fs::write(&path, text)?;
             let data = snapshot(tmp.path(), kind, OTHER, CWD)?;
-            let (summary, reason) = snapshot_inspection(&data)?;
+            let (summary, reason) = snapshot_inspection(&data, kind, CWD)?;
+            assert!(snapshot_inspection(&data, kind, "/work/repo/other").is_err());
             assert_eq!(summary, snapshot_summary(&data)?);
             assert!(!summary.to_string().contains("private"));
             Ok(reason)

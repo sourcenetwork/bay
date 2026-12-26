@@ -388,8 +388,12 @@ pub fn snapshot_summary(data: &[u8]) -> Result<serde_json::Value> {
 
 /// Only for an explicit host review of a conversation. The stop reason
 /// describes the last recorded branch, not a trusted result or file changes.
-pub fn snapshot_inspection(data: &[u8]) -> Result<(serde_json::Value, Option<&'static str>)> {
-    let package = decode(data, None)?;
+pub fn snapshot_inspection(
+    data: &[u8],
+    kind: &str,
+    cwd: &str,
+) -> Result<(serde_json::Value, Option<&'static str>)> {
+    let package = decode(data, Some((adapter(kind, cwd)?, cwd)))?;
     Ok((inventory(&package), package.journal.recorded_stop_reason))
 }
 

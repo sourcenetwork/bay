@@ -277,6 +277,62 @@ impl Operation {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct JournalReview<'a> {
+    pub checkpoint: &'a str,
+    pub adapter: &'static str,
+    pub recorded_stop_reason: Option<&'static str>,
+    pub inventory: serde_json::Value,
+    outcome: &'static str,
+    changed_files: &'static str,
+}
+
+/// Inspect one managed package. Never consult current journals, mint an
+/// import ID, or run recovery as a side effect of browsing.
+pub(crate) fn journal<'a>(
+    root: &Path,
+    ws: &Path,
+    id: &'a str,
+    generation: Option<u64>,
+    selected: Option<&bay_history::Point>,
+    context: Option<(&str, &str)>,
+) -> Result<JournalReview<'a>> {
+    let registry = store::DirectoryLock::Shared.acquire(root)?;
+    let _guard = runtime::inspect_stopped(ws)?;
+    let cfg = config::load(root, ws)?;
+    require!(
+        generation.is_none_or(|g| g == cfg.generation),
+        "Workspace changed; review again"
+    );
+    let ciphertext = match selected {
+        Some(point) => {
+            require!(
+                point.id == id && point.workspace == cfg.id.to_string() && point.session,
+                "Select a checkpoint with a saved conversation"
+            );
+            point.selected_session(ws)?
+        }
+        None => bay_history::session_bytes(ws, id)?,
+    };
+    require!(
+        automatic::managed(&ciphertext),
+        "Use checkpoint verify with the external key for this conversation"
+    );
+    let (kind, cwd) = adapter(&cfg, None, context.map(|v| v.0), context.map(|v| v.1))?;
+    let custody = Custody::acquire(root, ws, &cfg, &registry, None, false, Operation::Verify)?;
+    let data = automatic::open(&custody.path, &cfg.id.to_string(), kind, &cwd, &ciphertext)?;
+    let (inventory, recorded_stop_reason) = bay_entry::snapshot_inspection(&data, kind, &cwd)?;
+    custody.check()?;
+    Ok(JournalReview {
+        checkpoint: id,
+        adapter: kind,
+        recorded_stop_reason,
+        inventory,
+        outcome: "unknown",
+        changed_files: "not_checked",
+    })
+}
+
 impl Restore {
     fn reviewed(
         &self,
@@ -695,7 +751,7 @@ impl Custody<'_> {
             "Checkpoint changed; reload History"
         );
         let operation = point.operation.as_deref().unwrap_or_default();
-        let ciphertext = bay_history::session_bytes(source, &point.id)?;
+        let ciphertext = point.selected_session(source)?;
         let data = self.decrypt(&point.workspace, kind, &cwd, operation, &ciphertext)?;
         let id = bay_entry::inspect_snapshot(&data, kind, &cwd)?;
         self.check()?;
@@ -743,7 +799,8 @@ impl Custody<'_> {
             } else {
                 "Import a new plaintext conversation into private home without selecting it. Existing conversations remain. If requested, restore files second; the new conversation remains if that restore fails."
             };
-            let (inventory, recorded_stop_reason) = bay_entry::snapshot_inspection(&data)?;
+            let (inventory, recorded_stop_reason) =
+                bay_entry::snapshot_inspection(&data, kind, &cwd)?;
             return Ok(
                 json!({"plan_id":hash,"workspace":cfg.id,"point":point.id,"adapter":kind,"conversation":id,"bytes":data.len(),"new_id":new_id,"selected":current,
                 "inventory":inventory,"recorded_stop_reason":recorded_stop_reason,"source":point.workspace,"cwd":cwd,
