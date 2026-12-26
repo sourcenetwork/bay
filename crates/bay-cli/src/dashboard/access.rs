@@ -39,6 +39,48 @@ pub(crate) fn readiness(
     }
 }
 
+pub(super) fn sealed(root: &Path, row: &Value) -> Result<String> {
+    let _registry = crate::store::DirectoryLock::Shared
+        .acquire(root)
+        .map_err(|_| Error::Refused("Registry busy or unavailable. Retry sealed review.".into()))?;
+    let selected = || {
+        current(root, row)
+            .map_err(|_| Error::Refused("Workspace changed. Refresh and reselect.".into()))
+    };
+    let id = selected()?.id;
+    let report = crate::sealed::custody(root, id).map_err(|_| {
+        Error::Refused(format!(
+            "Cannot verify sealed inputs. Privately inspect: bay sealed audit --inventory --id {id}"
+        ))
+    })?;
+    selected()?;
+    let mut out = format!(
+        "{id}\nLocal revisions: {} · Completed here: {}\nMissing completed: {} · Pending withdrawals: {}\nUnknown captures: {} present, {} absent\nNo matching capture: {}\n",
+        report.retained,
+        report.completed_retained,
+        report.completed_missing.len(),
+        report.pending_withdrawals.len(),
+        report.unknown_retained.len(),
+        report.unknown_absent.len(),
+        report.unattributed.len()
+    );
+    if !report.completed_missing.is_empty() {
+        out.push_str(
+            "Missing ciphertext blocks coverage review. Recover the original host records.\n",
+        );
+    }
+    if !report.pending_withdrawals.is_empty() {
+        out.push_str("Export blocked for pending revisions. Finish withdrawal privately.\n");
+    }
+    out.push_str("Local inventory only. No decryption or backup check.\n");
+    write!(
+        out,
+        "Private review: bay sealed audit --inventory --id {id}"
+    )
+    .unwrap();
+    Ok(out)
+}
+
 pub(super) fn audit(root: &Path, row: &Value) -> Result<String> {
     let selected = || {
         current(root, row)
@@ -48,9 +90,9 @@ pub(super) fn audit(root: &Path, row: &Value) -> Result<String> {
     let id = cfg.id;
     let ws = root.join("workspaces").join(id.to_string());
     let snapshot = bay_broker::audit_capacity(&ws, id).map_err(|_| {
-        Error::Refused(
-            "Cannot verify broker audit. Check bay policy audit --capacity for this ID.".into(),
-        )
+        Error::Refused(format!(
+            "Cannot verify broker audit. Check bay policy audit --capacity --id {id}"
+        ))
     })?;
     selected()?;
     let mut out = format!(
@@ -85,7 +127,9 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let id = text(row, "id");
     let ws = root.join("workspaces").join(id);
     let routes = bay_broker::routes(&ws).map_err(|_| {
-        Error::Refused("Cannot verify saved routes; check bay policy list for this ID".into())
+        Error::Refused(format!(
+            "Cannot verify saved routes; check bay policy list --id {id}"
+        ))
     })?;
     selected()?;
     let now = SystemTime::now()

@@ -30,6 +30,7 @@ u   Review pending preferences while stopped. Full details in host terminal.
 p   Inspect the next open. J checks a displayed OMP or Pi journal on demand.
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
+K   Check sealed inputs for missing captures. Counts only.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 t   List retained Trials for this parent, including expired and promoted attempts.
 o   Inspect peer channels and matching local limits without opening messages.
@@ -608,6 +609,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("transitions", Some(row)) => {
             summary = transitions(root, row)?;
             ("Transitions", summary.as_str())
+        }
+        ("sealed", Some(row)) => {
+            summary = super::access::sealed(root, row)?;
+            ("Sealed inputs", summary.as_str())
         }
         ("audit", Some(row)) => {
             summary = super::access::audit(root, row)?;

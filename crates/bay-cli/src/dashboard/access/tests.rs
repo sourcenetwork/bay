@@ -69,6 +69,28 @@ fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
 }
 
 #[test]
+fn sealed_counts_never_turn_contention_or_damage_into_empty_custody() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?.join("state");
+    let (_, mut row) = workspace(&root)?;
+    let read = store::DirectoryLock::Shared.acquire(&root)?;
+    assert!(super::sealed(&root, &row)?.contains("Local revisions: 0"));
+    drop(read);
+    let writer = store::lock(&root)?;
+    let error = super::sealed(&root, &row).unwrap_err().to_string();
+    assert!(error.contains("Registry busy") && !error.contains(root.to_str().unwrap()));
+    drop(writer);
+    row["generation"] = 2.into();
+    assert!(super::sealed(&root, &row).is_err());
+    row["generation"] = 1.into();
+    store::put(&root.join("sealed"), b"private-input")?;
+    let error = super::sealed(&root, &row).unwrap_err().to_string();
+    assert!(error.contains("Cannot verify sealed") && !error.contains("private-input"));
+    assert!(error.contains(&format!("bay sealed audit --inventory --id {ID}")));
+    Ok(())
+}
+
+#[test]
 fn audit_hides_route_details_and_distinguishes_unknown_from_unreadable() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?.join("state");
@@ -102,6 +124,7 @@ fn audit_hides_route_details_and_distinguishes_unknown_from_unreadable() -> Resu
     store::put(&journal, b"private-malformed-input\n")?;
     let err = super::audit(&root, &row).unwrap_err().to_string();
     assert!(err.contains("Cannot verify") && !err.contains("private-malformed-input"));
+    assert!(err.contains(&format!("bay policy audit --capacity --id {ID}")));
     row["generation"] = 2.into();
     assert!(
         super::audit(&root, &row)

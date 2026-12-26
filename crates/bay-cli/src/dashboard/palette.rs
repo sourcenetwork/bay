@@ -125,6 +125,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Access",
+        "K",
+        "Sealed inputs",
+        "Check local ciphertext and capture counts. No secrets.",
+    ),
+    action(
+        "Access",
         "o",
         "Peer channels",
         "Compare local policies. No messages or contact.",
@@ -323,7 +329,7 @@ impl Context<'_> {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
             "T" if phase != "stopped" => Some("Stop workspace first"),
-            "p" | "r" | "i" | "o" | "A" | "T" | "t" | "G" => {
+            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "t" | "G" => {
                 (width < 40).then_some("Enlarge to 40 columns")
             }
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),

@@ -113,14 +113,18 @@ fn withdrawal(event: &Decision) -> bool {
 }
 
 #[derive(Default, Serialize)]
-pub(super) struct Inventory {
-    retained: usize,
-    completed_retained: usize,
+pub(crate) struct Inventory {
+    pub retained: usize,
+    pub completed_retained: usize,
     pub completed_missing: Vec<Uuid>,
-    unknown_retained: Vec<Uuid>,
-    unknown_absent: Vec<Uuid>,
-    unattributed: Vec<Uuid>,
-    pending_withdrawals: Vec<Uuid>,
+    pub unknown_retained: Vec<Uuid>,
+    pub unknown_absent: Vec<Uuid>,
+    pub unattributed: Vec<Uuid>,
+    pub pending_withdrawals: Vec<Uuid>,
+}
+
+pub(crate) fn custody(root: &Path, id: Uuid) -> Result<Inventory> {
+    reconcile(root, id, &mut super::receipts(root, id)?)
 }
 
 // Only a completed local capture promises that a revision was published.
@@ -203,9 +207,7 @@ pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<()> {
     use crate::actions::output;
     match args {
         [] => output(&list(root, id)?),
-        [flag] if flag == "--inventory" => {
-            output(&reconcile(root, id, &mut super::receipts(root, id)?)?)
-        }
+        [flag] if flag == "--inventory" => output(&custody(root, id)?),
         [flag] if flag == "--unknown" => {
             let mut events = list(root, id)?;
             events.retain(|event| event.outcome == Outcome::Unknown);

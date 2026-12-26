@@ -1,6 +1,7 @@
 //! Host custody only: neither a workspace input binding nor a release path.
 mod age;
 mod audit;
+pub(crate) use audit::custody;
 pub(crate) mod automatic;
 mod export;
 pub(crate) mod keys;

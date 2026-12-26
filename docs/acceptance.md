@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W4b · Sealed input review (Partial).** Debug `7a34e1ae5bd7bfe2b3b4e78f5cfd2bfcd3b15fe91b77b8963b2a80b89fa6c8b0`: four access/palette cases, two native age inventory and withdrawal cases, `scripts/rust-palette.py`, Clippy and Dylint passed. At 60×12, **K** distinguished cuts before and after withdrawal publication and reported missing completed captures when the local directory was moved aside. No revision, slot, fixture content, digest or private path appeared. The panel does not decrypt or repair ciphertext.
+
 **W7 · Terminal observations (Partial).** Debug `0e126851beaaf50692aa1fbf08b8076cb4cde72c161909c788521ebf9fccd8f6`: four execution observation cases, six adapter/Draft cases, delegated `scripts/rust-resources.py --require-memory`, `scripts/rust-wip.py` (Draft and Live), Clippy and Dylint passed. A 2.1-second GDB delay after sampling withheld the first response with `timed_out`; the next request returned stopped with no session fields. This tests local observers, not remote attachment.
 
 **W7 · Broker traffic reader (Partial).** Debug `d835e7727ef465429910c86bb457542a95d035b26b807bc0d190211d2ce1c724`: six execution/CLI traffic and adapter cases, `scripts/bay-delegate python3 -IBu scripts/rust-resources.py --bay target/debug/bay --require-memory`, Clippy and Dylint passed. The typed reader rejected counters or epochs on all four unobserved states. The separate pipe matched the CLI before and after a denied request across two cold runs. Delaying a sample by 2.1 seconds in GDB produced `timed_out` without payload, followed by `stopped` on the same connection. These are broker socket totals only.
