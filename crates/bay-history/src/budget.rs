@@ -13,6 +13,8 @@ pub struct Usage {
     pub logical_bytes: u64,
     pub available_bytes: u64,
     pub expiring: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub expiring_details: std::collections::BTreeMap<String, Expiry>,
     /// Number of retained points with a conversation after projected expiry.
     pub session_points: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -147,6 +149,9 @@ impl Store {
                 if charge.detail.session {
                     usage.session_points -= 1;
                     usage.expiring_sessions.push(id.clone());
+                }
+                if newest.is_none() {
+                    usage.expiring_details.insert(expired, charge.detail);
                 }
                 usage.expiring.push(id.clone());
             }

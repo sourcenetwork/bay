@@ -818,6 +818,24 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             _ => message.clear(),
         }
         match key.code {
+            KeyCode::Char('L') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                message = match budget::review(root, row, &ws) {
+                    Ok(Some(status)) => {
+                        points = load()?;
+                        filtered = Filter::All;
+                        at = 0;
+                        status
+                    }
+                    Ok(None) => " Cancelled".into(),
+                    Err(crate::Error::History(bay_history::Error::Budget { minimum, .. })) => {
+                        format!(" Need at least {minimum} bytes. Review pins with I.")
+                    }
+                    Err(crate::Error::Busy(_)) => {
+                        " Workspace busy. Stop or wait and retry L.".into()
+                    }
+                    Err(_) => " Budget not confirmed. Check usage and refresh.".into(),
+                };
+            }
             KeyCode::Char(op @ ('c' | 'C')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 match save::review(root, row, &ws, op == 'C') {
                     Ok(Some(status)) => {

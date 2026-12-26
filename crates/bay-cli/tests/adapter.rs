@@ -282,6 +282,94 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn history_observer_is_bounded_and_never_repairs_or_exposes_labels() {
+    let host = Host::new();
+    let target = host.connect().inspect(host.id);
+    let id = host.id.to_string();
+    let mut pipe = host.pipe(&["history", &id], bay_execution::history::FEATURE);
+    let query = || Action::History {
+        workspace: host.id,
+        owner: target.owner.clone(),
+        generation: target.generation,
+    };
+    let read = |pipe: &mut Pipe| {
+        pipe.client
+            .history(&target.owner, host.id, target.generation)
+            .unwrap()
+    };
+    let initial = read(&mut pipe);
+    assert_eq!(initial.events[0].cause, "beginning");
+    assert!(initial.events[0].protected);
+    for _ in 0..6 {
+        host.cli(&["checkpoint", "--id", &id, "--label", "PRIVATE-label"]);
+        let points: serde_json::Value =
+            serde_json::from_str(&host.cli(&["checkpoint", "list", "--id", &id])).unwrap();
+        let point = points[0]["id"].as_str().unwrap();
+        let plan: serde_json::Value =
+            serde_json::from_str(&host.cli(&["checkpoint", "pin", point, "--id", &id, "-n"]))
+                .unwrap();
+        host.cli(&[
+            "checkpoint",
+            "pin",
+            point,
+            "--id",
+            &id,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ]);
+    }
+    let data = read(&mut pipe);
+    assert_eq!(data.retained, 7);
+    assert_eq!(
+        data.events.iter().map(|e| e.sequence).collect::<Vec<_>>(),
+        [7, 6, 5, 4, 3]
+    );
+    assert!(
+        data.events
+            .iter()
+            .all(|e| e.pinned && !e.protected && e.cause == "manual")
+    );
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    assert!(!raw.contains("PRIVATE") && !raw.contains("label") && !raw.contains("path"));
+    let history = host.workspace().join("history");
+    let lock = fs::File::open(&history).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
+    drop(lock);
+    let marker = history.join("capture");
+    fs::write(&marker, "1").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty() && marker.exists());
+    fs::remove_file(&marker).unwrap();
+    std::os::unix::fs::symlink("missing", &marker).unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty() && marker.is_symlink());
+    assert!(
+        bay_history::index_summary(&host.workspace())
+            .unwrap()
+            .interrupted
+    );
+    bay_history::reconcile(&host.workspace()).unwrap();
+    assert!(!marker.is_symlink());
+    assert_eq!(read(&mut pipe).retained, 7);
+    assert_eq!(pipe.call(query(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(Action::Inspect { workspace: host.id }, &[])
+            .0
+            .state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    host.cli(&["rename", "changed", "--id", &id]);
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+}
+
+#[test]
 fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     let host = Host::new();
     let target = host.connect().inspect(host.id);

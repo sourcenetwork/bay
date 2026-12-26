@@ -261,8 +261,10 @@ where
     E: From<Error>,
 {
     let mut store = Store::write(ws)?;
+    let deployment = store.deployment()?;
     store.begin_capture()?;
-    let mut tree = Tree::scan(&original::project(ws)?, Some(&store.objects))?;
+    let dest = store.destination(deployment.1);
+    let mut tree = Tree::scan(&original::project(ws)?, Some(dest))?;
     check(
         tree.root == addition.before.root && tree.digest()? == addition.before.digest,
         "destination changed since review",
@@ -362,6 +364,7 @@ impl Store {
 
     fn prepare(
         &mut self,
+        (provenance, compression): (Option<crate::Provenance>, crate::Compression),
         source: &str,
         target: &Tree,
         expected: Option<&str>,
@@ -410,9 +413,13 @@ impl Store {
                 retain,
                 SessionCapture::Files,
             )?),
-            BeforeRestore::SaveWithSession { retain, capture } => {
-                Some(self.stage_restore(current, &receipt.before_sha256, retain, capture)?)
-            }
+            BeforeRestore::SaveWithSession { retain, capture } => Some(self.stage_restore(
+                provenance,
+                current,
+                &receipt.before_sha256,
+                retain,
+                capture,
+            )?),
         };
         self.state.pending = Some(Pending {
             receipt,
@@ -476,18 +483,9 @@ impl Store {
         expected: Option<&str>,
         policy: BeforeRestore<'_>,
     ) -> Result<()> {
+        let deployment = self.deployment()?;
         self.begin_capture()?;
-        self.replace_captured(source, target, expected, policy)
-    }
-
-    fn replace_captured(
-        &mut self,
-        source: &str,
-        target: &Tree,
-        expected: Option<&str>,
-        policy: BeforeRestore<'_>,
-    ) -> Result<()> {
-        if self.prepare(source, target, expected, policy)? {
+        if self.prepare(deployment, source, target, expected, policy)? {
             let (project, _replacement) = self.exchange_target(target)?;
             self.publish_exchange(&project)?;
         }

@@ -325,6 +325,29 @@ pub(crate) struct Manifest {
 }
 
 impl Manifest {
+    fn coverage(&self) -> &'static str {
+        if self.tree.is_none() {
+            "host"
+        } else if self.host.is_some() {
+            "paired"
+        } else {
+            "workspace"
+        }
+    }
+
+    pub(crate) fn into_charge_identity(self) -> (String, crate::budget::Expiry) {
+        let coverage = self.coverage();
+        (
+            self.id,
+            crate::budget::Expiry {
+                cause: self.cause,
+                label: self.label,
+                coverage,
+                session: self.session.is_some(),
+            },
+        )
+    }
+
     fn valid_session_origin(&self, index: usize) -> bool {
         if index == 0 {
             return self.cause == "beginning"
@@ -680,6 +703,11 @@ impl Store {
     }
 
     fn open(ws: &Path, mode: FlockOperation) -> Result<Self> {
+        Ok(Self::open_index(ws, mode)?.0)
+    }
+
+    // The digest describes the bytes read at open, not later writer recovery.
+    fn open_index(ws: &Path, mode: FlockOperation) -> Result<(Self, String)> {
         let write = matches!(
             mode,
             FlockOperation::LockExclusive | FlockOperation::NonBlockingLockExclusive
@@ -695,7 +723,7 @@ impl Store {
             disk::private_dir(path)?;
             check(disk::mount(path)? == mount, "history crosses storage mount")?;
         }
-        let state: State = disk::load(&dir)?;
+        let (state, digest): (State, _) = disk::load(&dir)?;
         state.validate(&workspace)?;
         let mut store = Self {
             ws: ws.to_owned(),
@@ -717,7 +745,7 @@ impl Store {
                 "restore reconciliation required",
             )?;
         }
-        Ok(store)
+        Ok((store, digest))
     }
 
     pub(crate) fn cleanup_pending(&self) -> Result<bool> {
@@ -746,20 +774,42 @@ impl Store {
             + usize::from(!self.state.pins.contains(&self.state.protected))
     }
 
+    pub(crate) fn verified_index(ws: &Path) -> Result<String> {
+        let (store, digest) = Self::open_index(ws, FlockOperation::LockShared)?;
+        check(!store.cleanup_pending()?, "history cleanup pending")?;
+        store.verify_retained()?;
+        Ok(digest)
+    }
+
     pub(crate) fn summary(ws: &Path) -> Result<crate::IndexSummary> {
-        let store = Self::open(ws, FlockOperation::NonBlockingLockShared)?;
+        let (store, index_sha256) = Self::open_index(ws, FlockOperation::NonBlockingLockShared)?;
         let (last, _) = store
             .retained()
             .next_back()
             .ok_or(Error::Invalid("empty history"))?;
         let state = &store.state;
         Ok(crate::IndexSummary {
+            index_sha256,
             latest: state.events[last].id.clone(),
             latest_session: state.events[last].session,
             protected: state.protected.clone(),
             retained: store.retained_count(),
             interrupted: store.cleanup_pending()?,
         })
+    }
+
+    pub(crate) fn deployment(&self) -> Result<(Option<crate::Provenance>, crate::Compression)> {
+        crate::Provenance::capture(&self.ws, &self.state.workspace, self.state.version >= 5)
+    }
+
+    pub(crate) fn destination(
+        &self,
+        compression: crate::Compression,
+    ) -> crate::object::Destination<'_> {
+        crate::object::Destination {
+            dir: &self.objects,
+            compression,
+        }
     }
 
     // Mark an unfinished capture before creating immutable objects. Unreachable
@@ -952,6 +1002,7 @@ impl Store {
             self.verify_snapshot(&self.load(index)?, &mut pass)?;
             count += 1;
         }
+        self.verify_receipts()?;
         Ok(count)
     }
 
@@ -1005,6 +1056,7 @@ impl Store {
 
     fn point(&self, m: Manifest, digest: &str) -> Result<Point> {
         let logical_bytes = m.logical_bytes()?;
+        let coverage = m.coverage();
         Ok(Point {
             protected: m.id == self.state.protected,
             pinned: self.state.pins.contains(&m.id),
@@ -1019,13 +1071,7 @@ impl Store {
             explicit_stop: m.explicit_stop,
             operation: m.operation,
             created_at: m.created_at,
-            coverage: if m.tree.is_none() {
-                "host"
-            } else if m.host.is_some() {
-                "paired"
-            } else {
-                "workspace"
-            },
+            coverage,
             session: m.session.is_some(),
             session_issue: m.session_issue,
             consistency: "cold",
@@ -1148,6 +1194,8 @@ impl Store {
         if let Some(review) = review {
             review.check_directories(&self.ws, host)?;
         }
+        let (provenance, compression) = self.deployment()?;
+        let dest = self.destination(compression);
         self.begin_capture()?;
         let mut watch = ChangeWatch::new();
         let (tree, workspace_scan) = if host_only {
@@ -1295,6 +1343,7 @@ impl Store {
 
     pub fn stage_restore(
         &mut self,
+        provenance: Option<crate::Provenance>,
         tree: Tree,
         digest: &str,
         retain: Option<usize>,

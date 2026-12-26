@@ -58,15 +58,15 @@ impl Provenance {
             }
     }
 
-    pub(crate) fn capture(ws: &Path, workspace: &str) -> Result<Option<Self>> {
-        let path = ws.join("bay.lock");
-        // The standalone history library also supports unconfigured trees.
-        match path.symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-            Ok(_) => (),
-        }
-        let bytes = disk::read_file(&path, 1 << 20)?;
+    pub(crate) fn capture(
+        ws: &Path,
+        workspace: &str,
+        required: bool,
+    ) -> Result<(Option<Self>, crate::Compression)> {
+        let Some((lock, bytes)) = deployment(ws, workspace)? else {
+            check(!required, "missing checkpoint deployment lock")?;
+            return Ok((None, crate::Compression::Auto));
+        };
         let invalid = || Error::Invalid("invalid checkpoint deployment metadata");
         let image_sha256 = match lock.barrier.kind.as_str() {
             "container" | "gvisor" => Some(
@@ -88,7 +88,7 @@ impl Provenance {
             lock_sha256: disk::hash(&bytes),
         };
         check(record.valid(), "unsupported checkpoint deployment metadata")?;
-        Ok(Some(record))
+        Ok((Some(record), lock.checkpoints.compression))
     }
 }
 
