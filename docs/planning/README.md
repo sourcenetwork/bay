@@ -75,6 +75,19 @@ Repeat on the candidate under the host guard: verify the old processes exited, c
 
 **Evidence handoff.** Keep the IDs stable in subsequent reports. Record revision, fixture, terminal geometry, expected/observed result, remaining limitations and sanitized proof in the [acceptance ledger](../acceptance.md#daily-agent-readiness). Distinguish reported, implemented, retested and independently qualified. Reconcile later field notes by ID; never close a group on a screenshot or a different candidate. Do not commit personal paths, raw terminal logs, registry data or account information.
 
+#### Independent TestShield retest · `1713acef4b`
+
+Separate locked release build, native OMP 19.8.14 and three disposable Drafts with local Qwen. These are regression results for that revision, **not** independent-machine D6 qualification.
+
+- **BAY-18/19:** 30/30 synchronized full verifications and 18/18 fresh concurrent conversation imports passed. The shared Apply race produced one shared and one independent receipt. Wrong-scope operations refused; both originals recovered byte-for-byte. The separate exchange drill passed 16 interruption and ten stale-review cases.
+- **BAY-20:** All six explicit inspection paths matched each native ending (`error`, `aborted`, `stop`, `length`). Ordinary History stayed unknown. This did not requalify Pi or sibling branches.
+- **BAY-11/12/21:** Same-size animated and idle reattach, one-line diff through Apply and Undo, and 159 terminal title updates passed. Not a stalled-reader test, binary diff test or visible multiplexer tab check. OMP-02 recurred.
+
+| Follow-up | Required retest |
+|---|---|
+| BAY-23 · D2/D5 duplicate import preview | Repeat a completed session-only import without changing selection. CLI and History must identify the occupied ID before approval, offer inspection instead of confirmation and still reject a destination taken after preview. Verify journals, selections and files are unchanged. This is distinct from registry contention: the tested build already refused duplicate writes. |
+| BAY-24 · W4b recovery wording | At 60×12 page through Conversation only. Keep words and punctuation together; split only long identifiers. Say that the import keeps the selection and project files, with no file-restore instructions. Check singular and plural receipt counts after Apply. |
+
 ## W · Finish the personal workspace experience
 
 **Gentrix integration, not a separate queue.** Reserve the generic [group and transfer contracts](../design/workspace-groups.md) while designing these interfaces. W4 adds [opt-in verified-empty grace](../design/console.md#verified-empty-grace-for-integrations), default zero, independently of a client's recoverable close or idle timer. W7 exposes authorized dependency inventory, stable transfer IDs, resumable progress and distinct readiness, ownership and per-entry health receipts. Require capability negotiation and refusal for unimplemented operations. Run the [gate-specific drills](../design/workspace-groups.md#delivery-and-qualification).
