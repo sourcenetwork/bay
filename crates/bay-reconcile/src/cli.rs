@@ -237,8 +237,11 @@ impl Preview<'_> {
         if let Some(id) = self.plan_id {
             writeln!(
                 out,
-                "{} writes · {} bytes staged · {} bytes for undo",
-                self.writes, self.stage_bytes, self.undo_bytes
+                "{} write{} · {} bytes staged · {} bytes for undo",
+                self.writes,
+                if self.writes == 1 { "" } else { "s" },
+                self.stage_bytes,
+                self.undo_bytes
             )?;
             write!(
                 out,
@@ -351,7 +354,20 @@ pub(crate) fn run(
         .take()
         .map(|id| store.plan(&id).map(|plan| (id, plan)))
         .transpose()?;
-    let mut pair = Pair::open(ws, host)?;
+    let mut pair = Pair::open(ws, host).map_err(|error| {
+        let paths = confirmed
+            .as_ref()
+            .map_or(&args.path, |(_, plan)| &plan.request.paths);
+        if let [path] = paths.as_slice() {
+            if matches!(error, Error::HostBusy(_))
+                && path.len() <= 256
+                && crate::tree::validate(path).is_ok()
+            {
+                return Error::Path(path.clone(), Box::new(error));
+            }
+        }
+        error
+    })?;
     pair.revalidate(&state)?;
     let json = args.json;
     let (id, plan) = if let Some((id, plan)) = confirmed {

@@ -169,6 +169,7 @@ fn shared_destination_excludes_other_drafts_but_not_independent_applies() {
     assert_eq!(b["selected_draft"]["shared_source_with"], json!(["amber"]));
     assert_eq!(c["selected_draft"]["shared_source_with"], json!([]));
     let plain = lab.ok(&["apply", "--id", "amber", "--path", "note.txt", "-n"]);
+    assert!(plain.contains("1 write ·"), "{plain}");
     assert!(
         plain.contains("amber") && plain.contains("Shared source with birch"),
         "{plain}"
@@ -193,6 +194,41 @@ fn shared_destination_excludes_other_drafts_but_not_independent_applies() {
     );
     let busy = refused(&amber, a);
     check_guidance(&busy, "amber", &amber, &shared);
+    assert!(
+        busy.contains("Selected path (display only): \"note.txt\""),
+        "{busy}"
+    );
+    assert!(!wrong.contains("Selected path"));
+    for command in ["apply", "absorb"] {
+        let hint = |path: &str| lab.refused(&[command, "--id", &amber, "--path", path, "-n"]);
+        let name = "quoted \"name\" $file; café";
+        let escaped = hint(name);
+        assert!(
+            escaped.contains(&format!(
+                "Selected path (display only): \"{}\"",
+                name.escape_default()
+            )),
+            "{escaped}"
+        );
+        assert!(!escaped.contains(name) && !escaped.contains("--confirm"));
+        for invalid in [
+            "../other",
+            "bad\nname",
+            ".git/config",
+            "folder/",
+            &"a".repeat(257),
+        ] {
+            let message = hint(invalid);
+            assert!(
+                message.contains("busy") && !message.contains("Selected path"),
+                "{message}"
+            );
+        }
+        let multi = lab.refused(&[
+            command, "--id", &amber, "--path", "one", "--path", "two", "-n",
+        ]);
+        assert!(multi.contains("busy") && !multi.contains("Selected path"));
+    }
     assert!(
         busy.contains("busy") && !busy.contains("no saved plan"),
         "{busy}"
@@ -383,6 +419,10 @@ fn nested_writers_exclude_each_other_but_sibling_roots_can_apply() {
     let (guard, _, _) = bay_reconcile::comparison_base(&lab.workspace(&child), &sub).unwrap();
     let busy = lab.refused(&apply_parent);
     check_guidance(&busy, "parent", &parent, &tree);
+    assert!(
+        busy.contains("Selected path (display only): \"sub/note.txt\""),
+        "{busy}"
+    );
     assert!(busy.contains("busy"), "{busy}");
     lab.ok(&[
         "apply",

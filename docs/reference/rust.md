@@ -283,6 +283,8 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 **Review the right Draft.** The `Review reversal` line on a committed Apply or Absorb includes the workspace UUID. Keep `--id UUID` when copying the Undo preview, especially if another Draft shares the original. The same applies to Resolve instructions after a conflict.
 
+When the original is busy, Bay can identify a single selected file from your request or the saved review. The escaped name is for display, not shell input. It is omitted for multiple selections, directory scopes and invalid or long paths. Inspect receipts first. Use your original options and actual filename for a new preview, not a previous confirmation.
+
 **If Apply or Absorb loses its reply**, stop the Draft. Press **e** in `bay -i` or run `bay exchange receipts` for local records, newest generation first. `bay exchange receipts PLAN_ID` looks up an exact record without opening the host tree or authorizing another write. Previews alone are not receipts. A missing record is not permission to retry. Inspection still works with exchange disabled; it never re-enables writes.
 
 - `pending: true` means the transfer may have written some, all or none of its planned files. A stopped Draft shows the block in `bay status`, `bay plan` (`exchange_block`) and the **p** preview. Review `bay undo PLAN_ID -n` before proceeding. Recovery produces a separate receipt with `recovery: true` and `undo_of` pointing to the interrupted plan. If Undo itself was interrupted, recover that interrupted Undo first: this returns to the state before the reversal, not before the original transfer.

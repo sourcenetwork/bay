@@ -494,6 +494,7 @@ def narrow_exchange(bay, base, env, run):
             assert item.read_text() == 'after\n'
             receipt = json.loads(run('exchange', 'receipts', '--id', ident))[0]['id'].encode()
             listed = screen(b'e', b'Exchange receipts', b'Esc back')
+            assert any(line.endswith(b'1 planned write') for line in listed.splitlines()), listed
             assert receipt in b''.join(listed.split())
             review(b'u', b'U')
             ui.step(b'U', b'Undo committed')

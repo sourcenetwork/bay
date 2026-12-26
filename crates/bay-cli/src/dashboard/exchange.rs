@@ -68,8 +68,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<String> {
         };
         writeln!(
             out,
-            " {label} / {} / {} planned writes\r",
-            record.direction, record.writes
+            " {label} / {} / {} planned write{}\r",
+            record.direction,
+            record.writes,
+            if record.writes == 1 { "" } else { "s" }
         )?;
         receipt_id(&mut out, size.0, "", &record.id)?;
         if let Some(id) = &record.undo_of {

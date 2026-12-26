@@ -996,6 +996,12 @@ fn exchange_error(cfg: &Config, host: &Path, cmd: &str, error: bay_reconcile::Er
     use bay_reconcile::Error as Transfer;
     let reason = match &error {
         Transfer::HostBusy(_) => error.to_string(),
+        Transfer::Path(path, source) if matches!(source.as_ref(), Transfer::HostBusy(_)) => {
+            format!(
+                "{source}. Selected path (display only): \"{}\"",
+                path.escape_default()
+            )
+        }
         Transfer::Pending(id) | Transfer::Interrupted { id, .. } => {
             let cause = match &error {
                 Transfer::Interrupted { source, .. } => format!("transfer interrupted: {source}; "),
