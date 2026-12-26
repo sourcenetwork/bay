@@ -286,7 +286,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
     let groups = crate::group::memberships(root, cfg.id)?;
     if !groups.is_empty() {
-        details["groups"] = groups.into();
+        details["groups"] = serde_json::to_value(groups)?;
         details["group_effect"] = match action.as_str() {
             "put" => "This member becomes unavailable until restored. Group backups will be blocked.",
             "restore" => "This UUID becomes available to these group selections again.",

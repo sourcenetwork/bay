@@ -54,6 +54,10 @@ enum Command {
     Writers {
         group: String,
     },
+    /// List only matching selections, even for a quarantined or missing UUID.
+    Memberships {
+        workspace: Uuid,
+    },
     List,
 }
 
@@ -87,7 +91,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         return recovery::recover(root, opts);
     }
     store::private(root)?;
-    let _registry = store::lock_directory(root)?;
+    let _registry = if matches!(command, Command::Memberships { .. }) {
+        store::DirectoryLock::Shared.acquire(root)?
+    } else {
+        store::lock_directory(root)?
+    };
     let mut registry = Registry::load(root)?;
     match command {
         Command::Fork(_) => unreachable!(),
@@ -133,6 +141,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             let selected = &registry.groups[registry.find(&group)?];
             actions::output(&Inventory::inspect(root, selected)?)
         }
+        Command::Memberships { workspace } => {
+            require!(!workspace.is_nil(), "expected non-nil workspace UUID");
+            actions::output(&registry.memberships(workspace))
+        }
         Command::List => {
             let groups = registry
                 .groups
@@ -144,12 +156,30 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct Membership {
+    pub id: Uuid,
+    pub name: String,
+    pub revision: u64,
+}
+
+impl Registry {
+    fn memberships(self, id: Uuid) -> Vec<Membership> {
+        self.groups
+            .into_iter()
+            .filter(|group| group.members.binary_search(&id).is_ok())
+            .map(|group| Membership {
+                id: group.id,
+                name: group.name,
+                revision: group.revision,
+            })
+            .collect()
+    }
+}
+
 /// The caller holds the registry lock throughout review or publication.
-pub(crate) fn memberships(root: &Path, id: Uuid) -> Result<Vec<serde_json::Value>> {
-    Ok(Registry::load(root)?.groups.into_iter()
-        .filter(|group| group.members.binary_search(&id).is_ok())
-        .map(|group| serde_json::json!({"id":group.id, "name":group.name, "revision":group.revision}))
-        .collect())
+pub(crate) fn memberships(root: &Path, id: Uuid) -> Result<Vec<Membership>> {
+    Ok(Registry::load(root)?.memberships(id))
 }
 
 pub(crate) enum Observation {

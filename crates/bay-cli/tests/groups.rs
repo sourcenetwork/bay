@@ -127,6 +127,13 @@ fn removal_and_quarantine_are_reviewed_against_the_exact_selection() {
     ]);
     let put = trash("put");
     assert_eq!(put["review"]["groups"][0]["revision"], 2);
+    h.reject(&["group", "memberships", "left"]);
+    h.reject(&[
+        "group",
+        "memberships",
+        "00000000-0000-0000-0000-000000000000",
+    ]);
+    assert_eq!(h.group(&["memberships", &left]), put["review"]["groups"]);
     h.ok(&[
         "trash",
         "put",
@@ -136,6 +143,7 @@ fn removal_and_quarantine_are_reviewed_against_the_exact_selection() {
     ]);
     let purge = trash("purge");
     assert_eq!(purge["review"]["groups"][0]["id"], group["id"]);
+    assert_eq!(h.group(&["memberships", &left]), purge["review"]["groups"]);
     let plan = h.group(&["remove", group["id"].as_str().unwrap(), "-n"]);
     let token = plan["plan_id"].as_str().unwrap();
     assert_eq!(
@@ -152,6 +160,8 @@ fn removal_and_quarantine_are_reviewed_against_the_exact_selection() {
     assert_eq!(h.group(&["list"]), serde_json::json!([]));
     let new = h.create(&right);
     assert_ne!(new["id"], group["id"]);
+    assert_eq!(h.group(&["memberships", &left]), serde_json::json!([]));
+    assert_eq!(h.group(&["memberships", &right])[0]["id"], new["id"]);
     h.reject(&["group", "remove", "space", "--confirm", token]);
     let restore = trash("restore");
     h.ok(&[

@@ -137,6 +137,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Settings",
+        "G",
+        "Groups",
+        "List local selections. Not proof of backup.",
+    ),
+    action(
+        "Settings",
         "T",
         "Transitions",
         "Inspect past changes and backup pins. No private paths.",
@@ -317,7 +323,7 @@ impl Context<'_> {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
             "T" if phase != "stopped" => Some("Stop workspace first"),
-            "p" | "r" | "i" | "o" | "A" | "T" | "t" => {
+            "p" | "r" | "i" | "o" | "A" | "T" | "t" | "G" => {
                 (width < 40).then_some("Enlarge to 40 columns")
             }
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),

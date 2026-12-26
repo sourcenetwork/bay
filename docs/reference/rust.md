@@ -1621,6 +1621,7 @@ bay group create backend api database -n
 bay group create backend api database --confirm PLAN
 bay group list
 bay group show backend
+bay group memberships "$workspace_uuid"
 bay group check backend
 bay group writers backend
 bay group update backend database worker -n
@@ -1630,6 +1631,8 @@ bay group update backend database worker --confirm NEW_PLAN
 To forget just the selection, use `bay group remove backend -n` and then `bay group remove backend --confirm PLAN`. Review the group UUID, revision and member IDs. Removal works even if a member is quarantined or missing. It does not stop sessions, purge files or revoke grants. It also does not erase encrypted backups, but `group receipt` can no longer verify that original selection. Recreating the name gives it a new ID.
 
 Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a membership revision, unavailable UUIDs, approved barriers and dependency IDs without exposing raw host paths. A declared dependency is not proof that its bytes are available. External writers and mount aliases are unknown; group Move is unsupported.
+
+**Which groups depend on this Bay?** Press **G** in the library, search `:groups` or type `groups` in plain mode. `bay group memberships UUID` lists only matching group names, IDs and revisions, even if the workspace has since been quarantined or purged. An empty array means no selection references that ID. It says nothing about workspace existence or backup health.
 
 Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
 

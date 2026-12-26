@@ -33,6 +33,7 @@ A   Check broker audit space and unknown outcomes. No route names.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 t   List retained Trials for this parent, including expired and promoted attempts.
 o   Inspect peer channels and matching local limits without opening messages.
+G   Show groups containing this UUID. Membership is not a verified backup.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
@@ -524,6 +525,33 @@ fn transitions(root: &Path, row: &Value) -> Result<String> {
     })
 }
 
+fn groups(root: &Path, row: &Value) -> Result<String> {
+    use std::fmt::Write as _;
+    let unavailable =
+        |_| crate::Error::Refused("Cannot inspect groups. Refresh and reselect.".into());
+    let _registry = crate::store::DirectoryLock::Shared
+        .acquire(root)
+        .map_err(unavailable)?;
+    let cfg = current(root, row).map_err(unavailable)?;
+    let memberships = crate::group::memberships(root, cfg.id).map_err(unavailable)?;
+    let mut summary = format!(
+        "Workspace: {}\nSelections only, not verified backups.",
+        cfg.id
+    );
+    if memberships.is_empty() {
+        summary.push_str("\nNo local group memberships.");
+    }
+    for group in memberships {
+        write!(
+            summary,
+            "\n{} · revision {}\n{}",
+            group.name, group.revision, group.id
+        )
+        .unwrap();
+    }
+    Ok(summary)
+}
+
 fn channels(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
@@ -563,6 +591,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("settings", Some(row)) => {
             summary = settings(root, row)?;
             ("Settings", summary.as_str())
+        }
+        ("groups", Some(row)) => {
+            summary = groups(root, row)?;
+            ("Group memberships", summary.as_str())
         }
         ("channels", Some(row)) => {
             summary = channels(root, row)?;

@@ -688,6 +688,7 @@ fn snapshot(
             | "routes"
             | "audit"
             | "channels"
+            | "groups"
             | "transitions"
             | "trials"
             | "settings"
@@ -909,6 +910,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
                 | "audit"
                 | "transitions"
                 | "trials"
+                | "groups"
                 | "channels"
                 | "settings"
                 | "history"
@@ -1241,6 +1243,11 @@ fn choose(
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
             {
                 return Ok("transitions");
+            }
+            KeyCode::Char('G')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                return Ok("groups");
             }
             KeyCode::Char('t') if rust && key.modifiers.is_empty() => return Ok("trials"),
             KeyCode::Char('o') if rust && key.modifiers.is_empty() => return Ok("channels"),

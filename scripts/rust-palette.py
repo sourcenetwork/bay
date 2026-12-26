@@ -827,6 +827,34 @@ engine_sha256 = "{'b' * 64}"
     assert not (root / 'peers').exists()
 
 
+def group_review(bay, base, env, run, ids):
+    def create(name, *members):
+        args = ('group', 'create', name, *members)
+        plan = json.loads(run(*args, '-n'))
+        return json.loads(run(*args, '--confirm', plan['plan_id']))['id'].encode()
+
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ids[0])
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'G', b'No local group memberships', BACK)
+        ui.step(ESC, QUIT)
+        shared = create('paired-team', *ids[:2])
+        other = create('other-team', ids[1])
+        ui.palette(b':groups', b'List local selections')
+        frame = ui.step(ENTER, b'Group memberships', shared, b'paired-team', b'revision 1', BACK)
+        assert other not in frame and ids[1] not in frame
+        ui.step(ESC, QUIT)
+    finally:
+        ui.abort()
+    ui = Console(bay, base, env, '--plain', '--id', ids[1])
+    try:
+        ui.step(None, b'| q > ')
+        frame = ui.step(b'groups' + ENTER, shared, other, b'not verified backups', b'| q > ')
+        assert ids[0] not in frame
+    finally:
+        ui.abort()
+
+
 def trial_review(bay, base, env, run):
     def approve(*args):
         draft = json.loads(run('trial', *args, '-n'))
@@ -1032,6 +1060,7 @@ def exercise(bay, base):
     assert [run('checkpoint', 'list', '--id', ident) for ident in ids] == before
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
     channel_review(bay, base, env, run, ids)
+    group_review(bay, base, env, run, ids)
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
