@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W5 · Proposed rolling-limit warning (Partial).** Debug `e3de806276fff8648f42011ac4f3d1908ab87e2ed7eb63db8bd96e847d851233`: two session and four Draft controls, `scripts/rust-palette.py`, Clippy and Dylint passed. Both Settings surfaces counted an encrypted point at risk. A held history writer produced an unavailable estimate. Under delegation an active Process with a pinned checkpoint, a rolling save and a byte budget reported one at risk, zero encrypted, without IDs or labels. No configuration adoption during inspection.
+
 **W5 · Paged Pin and Unpin (Partial).** Debug `ba5a73d92ec6009a8480d4e0f427a1181454e7ba2a90434d4b0976b813854a09`: three Draft tests, `scripts/rust-palette.py`, delegated `scripts/rust-workspaces.py` with `--exchange-only` and separately `--pi-only --pi .build/pi-bin`, Clippy and Dylint passed. At 60×12, the pinned filter showed a loss outside that filter. Early **y** and confirmation after resize cancelled. A fresh final-page approval expired only the oldest eligible rolling checkpoint. The disabled-pinning message remained explicit.
 
 **Committed-source development check.** A fresh GitHub source archive of `e4c00e5144810cdf7bcf475ad7eaebd97a84f654` built offline with `--locked`, an empty target directory, four build jobs, no incremental compilation and no debug symbols. Under the delegated 10 GiB guard, 21 history tests (publication, restore, tree, budget and usage), 11 CLI tests (access, palette, adapters, Draft and native age) and `scripts/rust-palette.py` passed. Debug executable `05a6502e2a6af5f6f3d46bef6705f482315011b9382ad7b945c06a7f4659e389`. This does not qualify the frozen candidate.

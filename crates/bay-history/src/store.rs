@@ -1034,9 +1034,14 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn latest_point(ws: &Path) -> Result<Point> {
+    pub(crate) fn try_settled(ws: &Path) -> Result<Self> {
         let store = Self::open(ws, FlockOperation::NonBlockingLockShared)?;
         check(!store.cleanup_pending()?, "history cleanup pending")?;
+        Ok(store)
+    }
+
+    pub(crate) fn latest_point(ws: &Path) -> Result<Point> {
+        let store = Self::try_settled(ws)?;
         let (index, digest) = store
             .retained()
             .next_back()

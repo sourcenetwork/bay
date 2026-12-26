@@ -719,6 +719,32 @@ def mixed_history(bay, base, env, run):
         storage = panel.step(b's', minimum, b'Rolling only:', b'Any key returns')
         assert len(storage.splitlines()) <= 12 and all(len(line) < 60 for line in storage.splitlines())
         panel.step(ESC, b'BAY / History', saved)
+        settings = project.parent / 'bay.toml'
+        before_settings = settings.read_bytes()
+        try:
+            settings.write_bytes(before_settings + b'\n[checkpoints]\nretain=1\n')
+            for plain in (False, True):
+                flags = ['--plain'] if plain else []
+                check = Console(bay, other, env, *flags, '--id', ident)
+                try:
+                    check.step(None, b'| q > ' if plain else QUIT)
+                    frame = check.step(b'settings\r' if plain else b'i', b'Adoption deletes nothing',
+                                       b'Expiring by count: 1', b'With encrypted sessions: 1',
+                                       b'checkpoints.retain --id', b'| q > ' if plain else BACK)
+                    assert saved not in frame and b'covered' not in frame
+                    if not plain:
+                        check.step(ESC, QUIT)
+                        lock = os.open(project.parent / 'history', os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            held = check.step(b'i', b'Expiry not checked', BACK)
+                            assert b'Expiring by count' not in held and saved not in held
+                        finally:
+                            os.close(lock)
+                finally:
+                    check.abort()
+        finally:
+            settings.write_bytes(before_settings)
         floor = str(usage['protected_and_pinned_bytes']).encode()
         proposed = json.loads(run('checkpoint', 'budget', floor, '--id', ident, '-n'))
         loss = proposed['usage']['expiring_details'][saved.decode()]

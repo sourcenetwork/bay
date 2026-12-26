@@ -254,7 +254,16 @@ pub struct NextSave {
 }
 
 pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
-    let mut store = Store::read(ws)?;
+    next_save_in(Store::read(ws)?, retain)
+}
+
+/// Estimate count losses without waiting for publication or repairing history.
+pub fn try_next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
+    validate_retain(retain)?;
+    next_save_in(Store::try_settled(ws)?, retain)
+}
+
+fn next_save_in(mut store: Store, retain: Option<usize>) -> Result<NextSave> {
     let state = &store.state;
     // A budget can reach beyond the oldest point. Bind the entire eligible
     // queue and its exemptions, not just the count-based expiry estimate.

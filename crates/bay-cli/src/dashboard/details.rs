@@ -370,6 +370,35 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
     }
+    if let Some(limit) = report["candidate"]["checkpoints"]["retain"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&n| n < cfg.checkpoints.limit().unwrap_or(usize::MAX))
+    {
+        out.push_str("Lower rolling limit. Adoption deletes nothing.\n");
+        match bay_history::try_next_save(&ws, Some(limit)) {
+            Ok(impact) => {
+                writeln!(
+                    out,
+                    "Next ordinary save. Expiring by count: {}. With encrypted sessions: {}.",
+                    impact.expiring.len(),
+                    impact.expiring_sessions.len()
+                )
+                .unwrap();
+                if impact.byte_budget.is_some() {
+                    out.push_str("The byte budget can expire more.\n");
+                }
+            }
+            Err(_) => out.push_str("History busy or unavailable. Expiry not checked.\n"),
+        }
+        writeln!(
+            out,
+            "Check IDs while stopped: bay config explain checkpoints.retain --id {}",
+            cfg.id
+        )
+        .unwrap();
+        current(root, row).map_err(unavailable)?;
+    }
     let approved = cfg.defaults_sha256.as_deref();
     let proposed = report["candidate"]["defaults_sha256"].as_str();
     if let Some(hash) = approved {
