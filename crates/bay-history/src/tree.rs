@@ -1,4 +1,4 @@
-use crate::object::{Content, Writer};
+use crate::object::{Content, Destination, Writer};
 use crate::{Error, Result, check, disk};
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, UTIME_OMIT};
 use serde::{Deserialize, Serialize};
@@ -247,7 +247,10 @@ fn final_inventory_detects_late_edits_on_each_entry_kind() -> Result<()> {
     let capture = || {
         Tree::capture(
             &root,
-            &objects,
+            Destination {
+                dir: &objects,
+                compression: crate::Compression::Auto,
+            },
             &mut ChangeWatch {
                 fd: None,
                 remaining: 0,
@@ -424,13 +427,13 @@ impl Inventory {
 }
 
 impl Tree {
-    pub fn scan(root: &Path, objects: Option<&Path>) -> Result<Self> {
+    pub fn scan(root: &Path, objects: Option<Destination<'_>>) -> Result<Self> {
         Self::scan_inner(root, objects, None, None)
     }
 
     pub(crate) fn capture(
         root: &Path,
-        objects: &Path,
+        objects: Destination<'_>,
         watch: &mut ChangeWatch,
     ) -> Result<(Self, Inventory)> {
         let mut stamps = Vec::new();
@@ -443,7 +446,7 @@ impl Tree {
     // before reading any file bytes, including those of externally linked files.
     fn scan_inner(
         root: &Path,
-        objects: Option<&Path>,
+        objects: Option<Destination<'_>>,
         stamps: Option<&mut Vec<Stamp>>,
         mut watch: Option<&mut ChangeWatch>,
     ) -> Result<Self> {
@@ -558,8 +561,8 @@ impl Tree {
             );
         }
         validate(&entries)?;
-        if let Some(dir) = objects {
-            disk::private_dir(dir)?.sync_all()?;
+        if let Some(dest) = objects {
+            disk::private_dir(dest.dir)?.sync_all()?;
         }
         Ok(Self {
             root: identity,
@@ -643,7 +646,7 @@ impl Tree {
 
     pub(crate) fn add_private_file(
         &mut self,
-        objects: &Path,
+        objects: Destination<'_>,
         path: &str,
         bytes: &[u8],
     ) -> Result<()> {
@@ -658,7 +661,13 @@ impl Tree {
         self.write_result(objects, path, bytes, 0o600)
     }
 
-    fn write_result(&mut self, objects: &Path, path: &str, bytes: &[u8], mode: u32) -> Result<()> {
+    fn write_result(
+        &mut self,
+        objects: Destination<'_>,
+        path: &str,
+        bytes: &[u8],
+        mode: u32,
+    ) -> Result<()> {
         let content = Content::capture_bytes(objects, bytes)?;
         // A result can replace a source built earlier in this same second.
         let modified = std::time::SystemTime::now()
@@ -676,7 +685,7 @@ impl Tree {
 
     pub(crate) fn accept_file(
         &mut self,
-        objects: &Path,
+        objects: Destination<'_>,
         path: &str,
         bytes: &[u8],
         mode: u32,

@@ -24,6 +24,13 @@ struct Lock {
     pins: Vec<String>,
     workspace: Workspace,
     barrier: Barrier,
+    #[serde(default)]
+    checkpoints: Checkpoints,
+}
+#[derive(Default, Deserialize)]
+struct Checkpoints {
+    #[serde(default)]
+    compression: crate::Compression,
 }
 #[derive(Deserialize)]
 struct Workspace {
@@ -61,12 +68,6 @@ impl Provenance {
         }
         let bytes = disk::read_file(&path, 1 << 20)?;
         let invalid = || Error::Invalid("invalid checkpoint deployment metadata");
-        let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
-        let lock: Lock = toml::from_str(text).map_err(|_| invalid())?;
-        check(
-            lock.schema == 1 && lock.id == workspace,
-            "wrong checkpoint deployment identity",
-        )?;
         let image_sha256 = match lock.barrier.kind.as_str() {
             "container" | "gvisor" => Some(
                 lock.barrier
@@ -89,4 +90,23 @@ impl Provenance {
         check(record.valid(), "unsupported checkpoint deployment metadata")?;
         Ok(Some(record))
     }
+}
+
+fn deployment(ws: &Path, workspace: &str) -> Result<Option<(Lock, Vec<u8>)>> {
+    let path = ws.join("bay.lock");
+    // The standalone history library also supports unconfigured trees.
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+        Ok(_) => (),
+    }
+    let bytes = disk::read_file(&path, 1 << 20)?;
+    let invalid = || Error::Invalid("invalid checkpoint deployment metadata");
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+    let lock: Lock = toml::from_str(text).map_err(|_| invalid())?;
+    check(
+        lock.schema == 1 && lock.id == workspace,
+        "wrong checkpoint deployment identity",
+    )?;
+    Ok(Some((lock, bytes)))
 }

@@ -1038,7 +1038,6 @@ impl Store {
     }
 
     fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {
-        m.provenance = crate::Provenance::capture(&self.ws, &m.workspace)?;
         if m.provenance.is_some() {
             // Fence old index-only writers before publishing an extended manifest.
             self.state.version = 5;
@@ -1154,7 +1153,7 @@ impl Store {
         let (tree, workspace_scan) = if host_only {
             (None, None)
         } else {
-            let (tree, scan) = self.scan_workspace(&mut watch)?;
+            let (tree, scan) = self.scan_workspace(dest, &mut watch)?;
             (Some(tree), Some(scan))
         };
         let tree_sha256 = tree.as_ref().map(Tree::digest).transpose()?;
@@ -1175,7 +1174,7 @@ impl Store {
             }
         }
         let (paired, host_scan) = host
-            .map(|root| Tree::capture(root, &self.objects, &mut watch))
+            .map(|root| Tree::capture(root, dest, &mut watch))
             .transpose()?
             .unzip();
         let host_sha256 = paired.as_ref().map(Tree::digest).transpose()?;
@@ -1225,7 +1224,7 @@ impl Store {
             host: paired,
             session: None,
             session_issue: None,
-            provenance: None,
+            provenance,
         };
         self.stage_event(manifest, session)?;
         match cause {
@@ -1273,13 +1272,17 @@ impl Store {
         Ok(id)
     }
 
-    fn scan_workspace(&self, watch: &mut ChangeWatch) -> Result<(Tree, Inventory)> {
+    fn scan_workspace(
+        &self,
+        dest: crate::object::Destination<'_>,
+        watch: &mut ChangeWatch,
+    ) -> Result<(Tree, Inventory)> {
         let project = crate::original::project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.ws)?,
             "project is an unaccounted mount",
         )?;
-        let (tree, scan) = Tree::capture(&project, &self.objects, watch)?;
+        let (tree, scan) = Tree::capture(&project, dest, watch)?;
         if project != self.ws.join("project") {
             let current = Tree::scan(&crate::original::project(&self.ws)?, None)?;
             check(
@@ -1320,7 +1323,7 @@ impl Store {
             host: None,
             session: None,
             session_issue: None,
-            provenance: None,
+            provenance,
         };
         self.stage_event(manifest, capture)?;
         self.state.rolling.push(id.clone());

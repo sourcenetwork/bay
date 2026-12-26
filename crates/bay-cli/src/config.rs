@@ -90,6 +90,8 @@ pub(crate) struct Checkpoints {
     pub before_write: Option<Vec<String>>,
     #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
     pub allow_pinning: bool,
+    #[serde(default, skip_serializing_if = "bay_history::Compression::is_auto")]
+    pub compression: bay_history::Compression,
     #[serde(default)]
     pub interval_minutes: u64,
     // Omit enabled defaults so old approved locks retain their digest.
@@ -128,6 +130,7 @@ impl Checkpoints {
         serde_json::json!({
             "frequency": self.frequency, "retain": self.retain,
             "allow_pinning": self.allow_pinning,
+            "compression": self.compression,
             "include_session": self.include_session,
             "include_attachments": self.include_attachments,
             "include_private_notes": self.include_private_notes,
@@ -186,8 +189,13 @@ impl std::fmt::Display for Checkpoints {
         }
         write!(
             f,
-            " · Pinning: {}\nOMP/Pi conversations: {} · Attachments: {} · Private notes: {} · Encryption: {}",
+            " · Pinning: {} · Compression: {}\nOMP/Pi conversations: {} · Attachments: {} · Private notes: {} · Encryption: {}",
             on(self.allow_pinning),
+            if self.compression.is_auto() {
+                "auto"
+            } else {
+                "off"
+            },
             on(self.include_session),
             on(self.include_attachments),
             on(self.include_private_notes),
@@ -777,6 +785,7 @@ impl Config {
         origins.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(
             Checkpoints::SESSION_FIELDS
                 .into_iter()
+                .chain(["checkpoints.compression"])
                 .filter(|key| !origins.contains_key(*key))
                 .map(|key| (key, "built-in")),
         )
@@ -805,7 +814,10 @@ impl Config {
 // unchanged preferences would invalidate approvals and flag settings drift.
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
     origins.get(key).map(String::as_str).or_else(|| match key {
-        "lifecycle.empty_preset" | "updates.approval" | "network.required" => Some("built-in"),
+        "lifecycle.empty_preset"
+        | "updates.approval"
+        | "network.required"
+        | "checkpoints.compression" => Some("built-in"),
         "lifecycle.empty_grace_seconds" => Some("lifecycle.empty_preset"),
         _ => Checkpoints::SESSION_FIELDS
             .contains(&key)
@@ -823,6 +835,7 @@ fn implicit_layer(key: &str) -> Option<serde_json::Value> {
         "lifecycle.on_detach" => Some(keep().into()),
         "lifecycle.idle_shutdown_minutes" | "checkpoints.interval_minutes" => Some(0.into()),
         "checkpoints.allow_pinning" => Some(enabled().into()),
+        "checkpoints.compression" => Some("auto".into()),
         _ if Checkpoints::SESSION_FIELDS.contains(&key) => Some(enabled().into()),
         _ => None,
     }
@@ -1051,7 +1064,7 @@ fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
     if let Some(origins) = sources.as_object_mut() {
         for key in Checkpoints::SESSION_FIELDS
             .into_iter()
-            .chain(["updates.approval"])
+            .chain(["updates.approval", "checkpoints.compression"])
         {
             origins.entry(key).or_insert_with(|| "built-in".into());
         }

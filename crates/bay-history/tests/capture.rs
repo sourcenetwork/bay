@@ -75,6 +75,42 @@ fn old_points_keep_unknown_provenance_and_new_points_retain_their_own_lock() -> 
 }
 
 #[test]
+fn undo_capture_never_falls_back_to_auto_when_a_deployment_lock_disappears() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let lock = ws.join("bay.lock");
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    fs::write(
+        &lock,
+        format!(
+            "schema=1\nid='{id}'\ngeneration=1\n[workspace]\nmode='copy'\n[barrier]\nkind='process'\n[checkpoints]\ncompression='off'\n"
+        ),
+    )?;
+    fs::set_permissions(&lock, Permissions::from_mode(0o600))?;
+    let file = ws.join("project/file");
+    fs::write(&file, b"start")?;
+    save(&ws, "origin", None, None)?;
+    let current = vec![b'u'; 65536];
+    fs::write(&file, &current)?;
+    let backup = tmp.path().join("backup");
+    fs::rename(&lock, &backup)?;
+    let err = bay_history::restore(&ws, "origin", false, None).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("missing checkpoint deployment lock")
+    );
+    assert!(!ws.join("history/capture").exists());
+    assert_eq!(fs::read(&file)?, current);
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    fs::rename(backup, lock)?;
+    bay_history::restore(&ws, "origin", false, None)?;
+    assert_eq!(fs::read(&file)?, b"start");
+    let receipt = bay_history::receipts(&ws)?.remove(0);
+    bay_history::undo_restore(&ws, &receipt.id, bay_history::BeforeRestore::Skip)?;
+    assert_eq!(fs::read(file)?, current);
+    Ok(())
+}
+
+#[test]
 fn browse_checks_a_reused_beginning_and_reports_inventory_truncation() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     fs::write(ws.join("project/first"), "old")?;

@@ -50,14 +50,34 @@ pub(crate) struct Content {
     pub chunks: Vec<Chunk>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Compression {
+    #[default]
+    Auto,
+    Off,
+}
+
+impl Compression {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Destination<'a> {
+    pub dir: &'a Path,
+    pub compression: Compression,
+}
+
 pub(crate) struct Writer<'store> {
-    directory: Option<&'store Path>,
+    directory: Option<Destination<'store>>,
     encoder: Option<zstd::bulk::Compressor<'static>>,
     small: Vec<u8>,
 }
 
 impl<'store> Writer<'store> {
-    pub fn new(directory: Option<&'store Path>) -> Self {
+    pub fn new(directory: Option<Destination<'store>>) -> Self {
         Self {
             directory,
             encoder: None,
@@ -107,7 +127,7 @@ impl<'store> Writer<'store> {
 }
 
 fn store(
-    dir: Option<&Path>,
+    dir: Option<Destination<'_>>,
     encoder: &mut Option<zstd::bulk::Compressor<'static>>,
     raw: &[u8],
     space: Space,
@@ -116,7 +136,9 @@ fn store(
         sha256: disk::hash(raw),
         len: raw.len() as u32,
     };
-    let Some(dir) = dir else { return Ok(chunk) };
+    let Some(Destination { dir, compression }) = dir else {
+        return Ok(chunk);
+    };
     let path = dir.join(space.key(&chunk.sha256).as_ref());
     // Reused objects are checked by the same read-back pass as new ones.
     if path.try_exists()? {
@@ -126,6 +148,7 @@ fn store(
     let mut data = raw;
     let compressed;
     if space == Space::Files
+        && compression.is_auto()
         && raw.len() > 48
         && ![
             b"PK\x03\x04".as_slice(),
@@ -222,13 +245,14 @@ pub fn session_frames(bytes: &[u8]) -> Result<Vec<&[u8]>> {
 }
 
 impl Content {
-    pub(crate) fn capture_bytes(dir: &Path, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn capture_bytes(dest: Destination<'_>, bytes: &[u8]) -> Result<Self> {
+        let dir = dest.dir;
         if bytes.len() > MAX as usize {
-            let content = Writer::new(Some(dir)).capture_large(bytes, bytes.len() as u64)?;
+            let content = Writer::new(Some(dest)).capture_large(bytes, bytes.len() as u64)?;
             disk::private_dir(dir)?.sync_all()?;
             return Ok(content);
         }
-        let chunk = store(Some(dir), &mut None, bytes, Space::Files)?;
+        let chunk = store(Some(dest), &mut None, bytes, Space::Files)?;
         disk::private_dir(dir)?.sync_all()?;
         Ok(Self {
             size: bytes.len() as u64,
@@ -238,7 +262,11 @@ impl Content {
     }
 
     pub fn capture_ciphertext(dir: &Path, bytes: &[u8]) -> Result<Self> {
-        let capture = |raw: &[u8]| store(Some(dir), &mut None, raw, Space::Sessions);
+        let dest = Destination {
+            dir,
+            compression: Compression::Off,
+        };
+        let capture = |raw: &[u8]| store(Some(dest), &mut None, raw, Space::Sessions);
         let chunks = if bytes.starts_with(FRAMED_SESSION) {
             let frames = session_frames(bytes)?;
             let mut chunks = Vec::with_capacity(frames.len() + 1);

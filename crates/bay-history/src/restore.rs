@@ -270,12 +270,13 @@ where
     // Keep every on-disk copy under capture recovery, even if the operator
     // process is killed before the directory exchange.
     if let Some(mode) = trial_mode {
-        tree.accept_file(&store.objects, addition.path, addition.bytes, mode)?;
+        tree.accept_file(dest, addition.path, addition.bytes, mode)?;
     } else {
-        tree.add_private_file(&store.objects, addition.path, addition.bytes)?;
+        tree.add_private_file(dest, addition.path, addition.bytes)?;
     }
     check(
         store.prepare(
+            deployment,
             addition.source,
             &tree,
             Some(&addition.before.digest),
@@ -371,7 +372,7 @@ impl Store {
             disk::mount(&project)? == disk::mount(&self.dir)?,
             "restore requires same-mount atomic exchange",
         )?;
-        let current = Tree::scan(&project, Some(&self.objects))?;
+        let current = Tree::scan(&project, Some(self.destination(compression)))?;
         let before_sha256 = current.digest()?;
         check(
             expected.is_none_or(|digest| digest == before_sha256),
@@ -403,6 +404,7 @@ impl Store {
         let checkpoint = match policy {
             BeforeRestore::Skip => None,
             BeforeRestore::Save { retain } => Some(self.stage_restore(
+                provenance,
                 current,
                 &receipt.before_sha256,
                 retain,
@@ -578,6 +580,7 @@ mod tests {
         let source = store.verified(&selected)?;
         store.begin_capture()?;
         assert!(store.prepare(
+            store.deployment()?,
             &selected,
             source.workspace_tree()?,
             None,
@@ -653,6 +656,7 @@ mod tests {
                 let mut store = Store::write(&ws)?;
                 let source = store.verified("origin")?;
                 assert!(store.prepare(
+                    store.deployment()?,
                     "origin",
                     source.workspace_tree()?,
                     None,

@@ -70,6 +70,77 @@ impl Fixture {
 }
 
 #[test]
+fn compression_changes_only_new_approved_objects_and_keeps_mixed_history_readable() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let file = |byte| vec![byte; 65536];
+    fs::write(f.src.join("hello"), file(1)).unwrap();
+    let ws = f.enroll();
+    let objects = ws.join("history/objects");
+    let stored = |byte| {
+        fs::metadata(objects.join(format!("{:x}", Sha256::digest(file(byte)))))
+            .unwrap()
+            .len()
+    };
+    let initial = stored(1);
+    assert!(initial < 1024);
+    let prefs = ws.join("bay.toml");
+    let original = read(&prefs);
+    let write = |mode: &str| {
+        fs::write(
+            &prefs,
+            format!("{original}\n[checkpoints]\ncompression='{mode}'\n"),
+        )
+        .unwrap()
+    };
+    write("fast");
+    f.bad(&["config", "refresh", "-n"]);
+    write("off");
+    let change = f.json(&["config", "explain", "checkpoints.compression"]);
+    assert_eq!(change["active"], "auto");
+    assert_eq!(change["candidate"], "off");
+    assert_eq!(change["without_override"]["value"], "auto");
+    let project = ws.join("project");
+    fs::write(project.join("second"), file(2)).unwrap();
+    f.ok(&["checkpoint"]);
+    assert!(stored(2) < 1024);
+    let adopt = || {
+        let preview = f.ok(&["config", "refresh", "-n"]);
+        let hash = preview
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--confirm", hash]);
+    };
+    adopt();
+    fs::write(project.join("third"), file(3)).unwrap();
+    f.ok(&["checkpoint"]);
+    assert_eq!(stored(1), initial);
+    assert!(stored(3) >= 65536);
+    write("auto");
+    adopt();
+    fs::write(project.join("fourth"), file(4)).unwrap();
+    f.ok(&["checkpoint"]);
+    assert!(stored(4) < 1024 && stored(3) >= 65536);
+    f.ok(&["checkpoint", "verify", "--all"]);
+    let dest = f._dir.path().join("recovered");
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let points = f.json(&["checkpoint", "list"]);
+    f.ok(&[
+        "checkpoint",
+        "extract",
+        points[0]["id"].as_str().unwrap(),
+        "--out",
+        dest.to_str().unwrap(),
+    ]);
+    assert_eq!(fs::read(dest.join("third")).unwrap(), file(3));
+    assert_eq!(fs::read(dest.join("fourth")).unwrap(), file(4));
+}
+
+#[test]
 fn checkpoint_provenance_follows_approved_deployment_not_unreviewed_edits() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();

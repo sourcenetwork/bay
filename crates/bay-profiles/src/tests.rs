@@ -70,6 +70,7 @@ mode = "off"
 [settings.checkpoints]
 retain = "all"
 allow_pinning = false
+compression = "off"
 include_session = false
 include_attachments = false
 include_private_notes = false
@@ -138,7 +139,10 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     assert!(!fs::read_to_string(fresh.path().join("profiles.lock"))?.contains("old.yml"));
     assert!(pin(r, "@daily").is_err());
     assert_eq!(pin(r, &pins[0])?, pins[0]);
-    assert_eq!(settings(r, &pins[0])?["entry"]["kind"].as_str(), Some("omp"));
+    assert_eq!(
+        settings(r, &pins[0])?["entry"]["kind"].as_str(),
+        Some("omp")
+    );
     install(r, fresh.path(), &pins, false)?;
     put(src.path(), "rc", "set nonumber\n");
     publish(r, "daily", &path)?;
@@ -503,6 +507,7 @@ fn unsafe_inputs_are_rejected_before_review() -> Result<()> {
     for variant in [
         DAILY.replace("[settings.network]", "[settings.grants]"),
         DAILY.replace("allow_pinning = false", "allow_pinning = 'false'"),
+        DAILY.replace("compression = \"off\"", "compression = 'fast'"),
         DAILY.replace("include_session = false", "include_session = true"),
         DAILY.replace("include_private_notes = false", "include_private_notes = 0"),
         DAILY.replace("include_attachments", "include_attachment"),
