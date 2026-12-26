@@ -240,10 +240,13 @@ impl Run<'_> {
             self.empty.cancel();
             return Ok(false);
         }
-        if let Err(e) = self.prepare_stop(false, Some(reason)) {
-            self.empty.cancel();
-            self.problem = Some(e.to_string());
-            return Ok(false);
+        match self.prepare_stop(false, Some(reason)) {
+            Ok(point) => self.record_stop(None, reason, false, point),
+            Err(e) => {
+                self.empty.cancel();
+                self.problem = Some(e.to_string());
+                return Ok(false);
+            }
         }
         Ok(true)
     }

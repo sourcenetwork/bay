@@ -3,6 +3,7 @@ mod control;
 mod durability;
 pub(crate) use durability::{finish, retired};
 mod empty;
+mod stop;
 use crate::clients::{self, Pending, Shell};
 use crate::{
     Error, Result,
@@ -601,34 +602,27 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     } else {
         None
     };
-    let mut s = if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
-        launch(ws, cfg, pin)?
-    } else if matches!(op, "stop" | "checkpoint-stop") {
-        match connect(ws) {
-            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound && state(ws) == "stopped" => {
-                return Err(Error::Refused(
-                    "Already stopped. No checkpoint was created.".into(),
-                ));
-            }
-            result => result?,
-        }
+    let reply = if stopping(op) {
+        stop::send(ws, cfg, op)?
     } else {
-        connect(ws)?
+        let mut s = if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
+            launch(ws, cfg, pin)?
+        } else {
+            connect(ws)?
+        };
+        s.set_read_timeout(None)?;
+        let reply = match pin {
+            Some(pin) => request(&mut s, &format!("selected {pin} {op}"))?,
+            None => request(&mut s, op)?,
+        };
+        if reply.starts_with("attached ") {
+            return clients::notify(&mut s, op == "watch", ws, cfg, &reply);
+        }
+        if let Some(lease) = reply.strip_prefix("occupied ") {
+            return clients::occupied(ws, cfg, lease);
+        }
+        reply
     };
-    s.set_read_timeout(None)?;
-    let reply = match pin {
-        Some(pin) => request(&mut s, &format!("selected {pin} {op}"))?,
-        None => request(&mut s, op)?,
-    };
-    if stopping(op) {
-        wait_for_shutdown(ws)?;
-    }
-    if reply.starts_with("attached ") {
-        return clients::notify(&mut s, op == "watch", ws, cfg, &reply);
-    }
-    if let Some(lease) = reply.strip_prefix("occupied ") {
-        return clients::occupied(ws, cfg, lease);
-    }
     if stopping(op) || op.contains("checkpoint ") {
         let id = reply.strip_prefix("stopped · ").unwrap_or(&reply);
         if let Some(issue) = bay_history::list(ws)
@@ -836,6 +830,7 @@ impl Run<'_> {
     }
 
     fn handle(&mut self, s: &mut UnixStream, op: &str, census_ms: u64) -> Result<bool> {
+        let (op, ticket) = stop::parse(op, self.scope.epoch)?;
         let op = if let Some((hash, action)) = reviewed(op) {
             let hash = if matches!(action, "stop" | "checkpoint-stop") {
                 let (save, census) = hash.split_once(':').ok_or_else(|| {
@@ -966,11 +961,14 @@ impl Run<'_> {
                 for mut shell in self.shells.drain(..) {
                     shell.child.wait()?;
                 }
-                let _ = writeln!(
-                    s,
+                let reply = format!(
                     "stopped · {}",
                     point.as_deref().unwrap_or("no new checkpoint")
                 );
+                if op != "emergency-stop" {
+                    self.record_stop(ticket, "operator", op == "checkpoint-stop", point);
+                }
+                let _ = writeln!(s, "{reply}");
                 return Ok(true);
             }
             "open" | "shell" | "watch" => {
@@ -1170,6 +1168,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         "workspace settings changed; review again"
     );
     let (scope, broker) = prepare(ws, &cfg)?;
+    stop::announce(ws, scope.epoch)?;
     let sock = endpoint(&lock.workspace);
     let listener = UnixListener::bind(&sock)?;
     println!("ready");

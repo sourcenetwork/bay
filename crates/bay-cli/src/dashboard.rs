@@ -926,6 +926,14 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
             if let Err(e) = invoke(root, row, action, &selection) {
                 let reason = e.to_string();
                 let summary = match action {
+                    "stop" | "checkpoint-stop"
+                        if matches!(
+                            e,
+                            crate::Error::StopUnconfirmed | crate::Error::StopSuperseded { .. }
+                        ) =>
+                    {
+                        "Check History"
+                    }
                     "stop" | "checkpoint-stop" => "Stop failed · check status before retrying",
                     "checkpoint" => "Save failed · check history before retrying",
                     _ => "Action failed",

@@ -101,26 +101,34 @@ impl Scope {
     pub(crate) fn reconcile_shutdown(ws: &Path) -> Result<()> {
         Self::retire(ws, true)
     }
-    fn retire(ws: &Path, draining: bool) -> Result<()> {
-        let record = ws.join("scope");
-        match record.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            result => result?,
-        };
-        let old = PathBuf::from(store::read(&record)?);
+    pub(crate) fn recorded_epoch(ws: &Path) -> Result<Uuid> {
+        Self::recorded(&ws.join("scope")).map(|(_, epoch)| epoch)
+    }
+    fn recorded(record: &Path) -> Result<(PathBuf, Uuid)> {
+        let old = PathBuf::from(store::read(record)?);
         let id = old
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_prefix("bay-"));
+        let epoch = id
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .filter(|uuid| uuid.get_version_num() == 4 && Some(uuid.to_string().as_str()) == id)
+            .ok_or_else(|| Error::Refused("invalid previous scope".into()))?;
         require!(
             old.starts_with("/sys/fs/cgroup")
                 && !old
                     .components()
-                    .any(|c| c == std::path::Component::ParentDir)
-                && id.is_some_and(|s| Uuid::parse_str(s)
-                    .is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == s)),
+                    .any(|c| c == std::path::Component::ParentDir),
             "invalid previous scope"
         );
+        Ok((old, epoch))
+    }
+    fn retire(ws: &Path, draining: bool) -> Result<()> {
+        let record = ws.join("scope");
+        let old = match Self::recorded(&record) {
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?.0,
+        };
         if old.try_exists()? {
             if draining {
                 wait_for(&old, "populated 0")?;
@@ -239,7 +247,9 @@ mod tests {
         assert_eq!(work_parent(&ordinary).unwrap(), ordinary);
         let malformed = tmp.path().join("bay-meter-bad.scope/bay-control");
         assert!(work_parent(&malformed).is_err());
-        let unit = tmp.path().join(format!("bay-meter-{}.scope", Uuid::new_v4()));
+        let unit = tmp
+            .path()
+            .join(format!("bay-meter-{}.scope", Uuid::new_v4()));
         let control = unit.join("bay-control");
         let work = unit.join("bay-work");
         fs::create_dir_all(&control).unwrap();

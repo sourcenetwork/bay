@@ -103,7 +103,7 @@ The batch comparison includes launching and tearing down the barrier each time. 
 
 ## First open · Draft Mode — Copy Workspace
 
-Start, Open, Shell and Watch carry the selected settings through to the supervisor. If another terminal adopts settings or migrates the workspace between selection and startup, review the refreshed workspace instead of retrying blindly. After upgrading Bay, stop an older supervisor with `bay stop UUID` before opening it again if it rejects the new request format.
+Start, Open, Shell and Watch carry the selected settings through to the supervisor. If another terminal adopts settings or migrates the workspace between selection and startup, review the refreshed workspace instead of retrying blindly. After upgrading Bay, stop an older supervisor with `bay stop UUID` before opening it again if it rejects the new request format. Bay checks the running supervisor’s capabilities first. Older supervisors cannot prove a lost Stop reply.
 
 Use unprivileged x86-64 Linux, the pinned Rust toolchain, `/usr/bin/bwrap` 0.13.1, user namespaces, seccomp and a delegated cgroup v2 user session. Use a local filesystem and a short private path for Unix sockets. A refusal is not a request to launch the agent outside Bay.
 
@@ -812,6 +812,8 @@ In **Settings** (`i` in the library or `settings` in plain mode), a proposed red
 Before lowering `retain`, run `bay config refresh -n` in a private terminal or choose **review** on cold open. For each checkpoint at risk, Bay shows the ID, cause, workspace/host/paired coverage, encrypted conversation marker and any label. Labels are escaped, including `:` as `\x3a`. These points expire on the next ordinary save, not on adoption. Cancel and pin any you need. If the list or byte budget changes, review again. A byte budget may remove additional rolling points once the size of the new save is known.
 
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
+
+**Did Stop finish?** For Process, Container and gVisor, Bay sends Stop once to the selected run. If the connection breaks, Bay checks for that request’s completion receipt, a retired workload and the matching latest checkpoint when required. It never replays the save. **Already stopped by empty** means the last shell exited first: the ID shown belongs to automatic Stop, not your explicit request. **Stop unconfirmed** means Bay lacks proof. Check `bay status` and `bay checkpoint list --latest` before doing anything else. A checkpoint error with a still-running workspace is different: fix the cause and review a fresh Stop. A receipt describes a past operation, not edits made afterward.
 
 In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Stop checkpoint and **c** saves without stopping. The confirmation estimates which rolling checkpoint would expire by count, or shows the number and oldest ID when several would expire. Protected and pinned points do not count. A byte budget may expire more points. If a timer or another terminal changes the rolling history while you review it, Bay refuses the stale save or checkpointed Stop. Review again, or pin important points in History first.
 
