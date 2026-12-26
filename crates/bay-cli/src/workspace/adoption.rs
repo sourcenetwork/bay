@@ -67,7 +67,10 @@ fn target(
             home.ledger_present,
             "missing profile ledger; cannot verify committed removal"
         );
-        let next = super::proposal(root, ws, cfg)?;
+        let mut next = super::proposal(root, ws, cfg)?;
+        // Bare markers predate defaults fingerprints. Authenticate and publish
+        // only the fields that the old controller actually reviewed.
+        next.defaults_sha256 = None;
         require!(
             super::settings_review(ws, cfg, &next, false)? == raw && home.pins == next.pins,
             "restore the exact previously reviewed settings and pins before recovering this legacy update"

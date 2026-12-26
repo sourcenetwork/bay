@@ -118,6 +118,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "mode":"Draft Mode — Copy Workspace","entry":"shell","network":"off",
         "authority":"New UUID and Beginning. No host binding, grants, peer approvals or automatic agent. Review restored startup files before opening."
     });
+    if let Some(revision) = &cfg.defaults_sha256 {
+        receipt["defaults_sha256"] = json!(revision);
+    }
     if opts.defer_images {
         receipt["defer_images"] = true.into();
         receipt["image_verification_deferred"] = cfg.barrier.image.is_some().into();

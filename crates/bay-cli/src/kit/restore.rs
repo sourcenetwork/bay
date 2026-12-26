@@ -126,6 +126,7 @@ pub(super) fn install(
             && cfg.lifecycle == expected.lifecycle
             && cfg.checkpoints == expected.checkpoints
             && cfg.updates == expected.updates
+            && cfg.defaults_sha256 == expected.defaults_sha256
             && cfg.owner == expected.owner,
         "restored settings differ from review"
     );

@@ -2293,6 +2293,55 @@ fn broken_defaults_never_authorize_a_proposal_without_the_global_layer() {
 }
 
 #[test]
+fn defaults_revision_is_reviewed_even_when_the_effective_value_is_unchanged() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let path = f.root.join("defaults.toml");
+    let first = "[checkpoints]\nretain=4\n";
+    fs::write(&path, first).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let lock = ws.join("bay.lock");
+    let before = read(&lock);
+    let digest = |text: &str| format!("{:x}", Sha256::digest(text));
+    let report = || f.json(&["config", "explain", "--sources"]);
+    assert_eq!(report()["active"]["defaults_sha256"], digest(first));
+    let second = format!("{first}# private comment\n");
+    fs::write(&path, &second).unwrap();
+    let changed = report();
+    assert_eq!(
+        changed["active"]["checkpoints"],
+        changed["candidate"]["checkpoints"]
+    );
+    assert_eq!(changed["candidate"]["defaults_sha256"], digest(&second));
+    assert_eq!(changed["pending"], true);
+    let review = || {
+        f.ok(&["config", "refresh", "-n"])
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let stale = review();
+    fs::write(&path, first).unwrap();
+    f.bad(&["config", "refresh", "--confirm", &stale]);
+    assert_eq!(read(&lock), before);
+    fs::write(&path, &second).unwrap();
+    f.ok(&["config", "refresh", "--confirm", &review()]);
+    assert!(!read(&lock).contains("private comment"));
+    assert_eq!(report()["active"]["defaults_sha256"], digest(&second));
+    fs::remove_file(&path).unwrap();
+    assert!(report()["candidate"]["defaults_sha256"].is_null());
+    let prefs = ws.join("bay.toml");
+    fs::write(
+        &prefs,
+        format!("defaults_sha256='{}'\n{}", digest(first), read(&prefs)),
+    )
+    .unwrap();
+    f.bad(&["config", "refresh", "-n"]);
+}
+
+#[test]
 fn historical_sources_change_only_after_review_and_legacy_locks_stay_unknown() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -5213,6 +5262,40 @@ fn explicit_process_and_recovery_do_not_borrow_a_default_image() {
         assert_eq!(plan["barrier"], "process");
         assert_eq!(plan["network"], "off");
         assert_eq!(plan["settings_pending"], false);
+    }
+}
+
+#[test]
+fn fork_approval_includes_destination_defaults_even_with_deferred_images() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    f.enroll();
+    f.ok(&["keygen", "../key"]);
+    f.ok(&["export", "--key", "../key", "--out", "../archive"]);
+    let defaults = f.root.join("defaults.toml");
+    for (name, extra) in [("ready", &[][..]), ("deferred", &["--defer-images"][..])] {
+        let args = [&["fork", name, "--key", "../key", "../archive"][..], extra].concat();
+        fs::write(&defaults, "# original\n").unwrap();
+        fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+        let preview = || f.json(&[&args[..], &["-n"]].concat());
+        let old = preview();
+        fs::write(&defaults, "# changed\n").unwrap();
+        f.bad(&[&args[..], &["--confirm", old["plan_id"].as_str().unwrap()]].concat());
+        let fresh = preview();
+        let id = f.ok(&[
+            &args[..],
+            &["--confirm", fresh["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+        let report = f.json(&["config", "explain", "--sources", "--id", &id]);
+        assert_ne!(
+            old["fork"]["defaults_sha256"],
+            fresh["fork"]["defaults_sha256"]
+        );
+        assert_eq!(
+            report["active"]["defaults_sha256"],
+            fresh["fork"]["defaults_sha256"]
+        );
     }
 }
 

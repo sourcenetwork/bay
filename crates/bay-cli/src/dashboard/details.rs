@@ -313,6 +313,19 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
     }
+    let approved = cfg.defaults_sha256.as_deref();
+    let proposed = report["candidate"]["defaults_sha256"].as_str();
+    if let Some(hash) = approved {
+        writeln!(out, "Approved defaults.toml SHA-256:\n  {hash}").unwrap();
+    }
+    if pending.is_some() && proposed != approved {
+        writeln!(
+            out,
+            "Proposed defaults.toml SHA-256:\n  {}",
+            proposed.unwrap_or("No global file")
+        )
+        .unwrap();
+    }
     let profiles_changed = pending.is_some()
         && (report["active"]["profiles"] != report["candidate"]["profiles"]
             || report["active"]["pins"] != report["candidate"]["pins"]);

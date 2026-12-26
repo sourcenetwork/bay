@@ -273,6 +273,8 @@ pub(crate) struct Config {
     pub owner: String,
     pub generation: u64,
     pub digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults_sha256: Option<String>,
     pub profiles: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<Updates>,
@@ -307,6 +309,12 @@ impl Config {
         require!(
             self.schema == 1 && self.generation > 0,
             "unsupported workspace version"
+        );
+        require!(
+            self.defaults_sha256
+                .as_deref()
+                .is_none_or(bay_core::valid_digest),
+            "invalid defaults revision"
         );
         require!(
             self.name.len() <= 64
@@ -620,6 +628,9 @@ fn read_preferences(
     };
     if let Some(text) = defaults {
         let overlay: toml::Table = toml::from_str(&text)?;
+        // Commit to the same bytes we parsed, including shadowed preferences.
+        // Do not copy unrelated commands or comments into portable locks.
+        table.insert("defaults_sha256".into(), digest_source(&text).into());
         require!(
             overlay.keys().all(|k| matches!(
                 k.as_str(),
@@ -665,9 +676,16 @@ fn read_preferences(
         pins.push(pin);
     }
     require!(
-        !["pins", "owner", "generation", "digest", "origins"]
-            .iter()
-            .any(|k| local.contains_key(*k)),
+        ![
+            "pins",
+            "owner",
+            "generation",
+            "digest",
+            "origins",
+            "defaults_sha256"
+        ]
+        .iter()
+        .any(|k| local.contains_key(*k)),
         "lock fields in workspace preferences"
     );
     if let Some(section @ ("entry" | "barrier")) = trace.field.as_deref() {
@@ -720,6 +738,7 @@ fn settings(config: &Config) -> serde_json::Value {
         "lifecycle": config.lifecycle,
         "updates": {"approval": config.updates.as_ref().map_or(&Approval::Individual, |u| &u.approval)},
         "profiles": config.profiles, "pins": config.pins,
+        "defaults_sha256":config.defaults_sha256,
     })
 }
 
@@ -1062,8 +1081,13 @@ fn policy_changed(active: &Config, candidate: &mut Config) -> bool {
         return candidate != active;
     }
     let sources = candidate.origins.take();
+    let revision = std::mem::replace(
+        &mut candidate.defaults_sha256,
+        active.defaults_sha256.clone(),
+    );
     let changed = candidate != active;
     candidate.origins = sources;
+    candidate.defaults_sha256 = revision;
     changed
 }
 

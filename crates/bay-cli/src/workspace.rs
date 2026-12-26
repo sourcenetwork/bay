@@ -647,6 +647,9 @@ fn create(
         info,
         "Policy sources (bay.toml = new private preferences, not project files):"
     )?;
+    if let Some(revision) = &locked.defaults_sha256 {
+        writeln!(info, "  defaults.toml SHA-256: {revision}")?;
+    }
     for (field, source) in Config::enrollment_sources(&origins) {
         writeln!(info, "  {field}: {source}")?;
     }
