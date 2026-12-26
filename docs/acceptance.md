@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Budget changes in History (Partial).** Debug `08e9d6099d8cb1bf07e9eeeb6aa6d4ae8983ba70033ad994ea8029029407edfe`: eight history/session and three Draft cases, `scripts/rust-palette.py`, Clippy and Dylint passed. At 60×12 the CLI and console review IDs matched. Premature approval, lowercase confirmation, an intervening save and a limit below the protected minimum left the policy unchanged. A wrapped label imitating an expiry kept its continuation mark. A confirmed reduction expired three points; `unlimited` did not resurrect them. Withholding a restore Undo manifest during confirmation reported committed expiry with cleanup pending; restoring it allowed reopening. No physical reclaim guarantee.
+
 **W3/W4b · Sealed input review (Partial).** Debug `7a34e1ae5bd7bfe2b3b4e78f5cfd2bfcd3b15fe91b77b8963b2a80b89fa6c8b0`: four access/palette cases, two native age inventory and withdrawal cases, `scripts/rust-palette.py`, Clippy and Dylint passed. At 60×12, **K** distinguished cuts before and after withdrawal publication and reported missing completed captures when the local directory was moved aside. No revision, slot, fixture content, digest or private path appeared. The panel does not decrypt or repair ciphertext.
 
 **W7 · Terminal observations (Partial).** Debug `0e126851beaaf50692aa1fbf08b8076cb4cde72c161909c788521ebf9fccd8f6`: four execution observation cases, six adapter/Draft cases, delegated `scripts/rust-resources.py --require-memory`, `scripts/rust-wip.py` (Draft and Live), Clippy and Dylint passed. A 2.1-second GDB delay after sampling withheld the first response with `timed_out`; the next request returned stopped with no session fields. This tests local observers, not remote attachment.

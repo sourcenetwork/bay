@@ -1,4 +1,5 @@
 pub(super) mod apply;
+mod budget;
 mod conversation;
 mod recovery;
 mod save;
@@ -297,6 +298,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
             "\nSome reviews need a larger terminal.\n\
              c   Review a save and choose what to include.\n\
              C   Save with a label.\n\
+             L   Change the byte budget. Review any losses first.\n\
              v   Verify saved contents.\n",
         );
         if point.session {

@@ -793,6 +793,16 @@ fn reset_summary(
     );
 }
 
+pub(crate) fn budget_review(
+    ws: &Path,
+    cfg: &Config,
+    amount: &str,
+) -> Result<(bay_history::BudgetReview, String)> {
+    let review = bay_history::review_budget(ws, budget_limit(amount)?)?;
+    let hash = review_id(cfg, "budget", review.approval())?;
+    Ok((review, hash))
+}
+
 pub(crate) fn budget_limit(amount: &str) -> Result<Option<u64>> {
     if amount == "unlimited" {
         return Ok(None);
@@ -936,8 +946,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
         [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
         [cmd,amount,options @ ..] if cmd=="budget"=>{
-            let review=bay_history::review_budget(ws,budget_limit(amount)?)?;
-            let hash=review_id(cfg,cmd,review.approval())?;
+            let (review,hash)=budget_review(ws,cfg,amount)?;
             if preview(options,&hash)?{return output(&serde_json::json!({
                 "plan_id":hash,"previous_limit":review.previous_limit,"usage":review.usage()
             }))}

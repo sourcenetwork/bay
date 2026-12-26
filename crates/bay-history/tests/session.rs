@@ -331,6 +331,10 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
     assert_eq!(both.session_points, 2);
     assert_eq!(plan.usage().expiring, [first.as_str()]);
     assert_eq!(plan.usage().expiring_sessions, [first.as_str()]);
+    let detail = &plan.usage().expiring_details[&first];
+    assert!(detail.session);
+    assert_eq!(detail.coverage, "workspace");
+    assert!(!plan.usage().expiring_details.contains_key(&second));
     assert_eq!(plan.usage().session_points, 1);
     assert_eq!(usage(&ws)?.session_points, 2);
     let committed = bay_history::set_budget(&ws, &plan)?;

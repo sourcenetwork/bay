@@ -601,6 +601,43 @@ def narrow_recovery(bay, base, env, run):
             ui.abort()
 
 
+def history_budget(bay, base, env, run):
+    ident = run('enroll', 'budget-review', '--empty', '--yes')
+
+    def cp(*args):
+        return run('checkpoint', *args, '--id', ident)
+
+    def usage():
+        return json.loads(cp('usage'))
+
+    floor = str(usage()['protected_and_pinned_bytes']).encode()
+    saved = cp('--label', 'x' * 50 + ' Expire: origin')
+    ui = Console(bay, base, env, '--id', ident)
+
+    def review():
+        ui.step(b'L', b'Enter previews')
+        pages = [ui.step(floor + ENTER, b'BAY / Budget', b'Space next page')]
+        while b'Space next page' in pages[-1]:
+            pages.append(ui.step(b' ', b'BAY / Budget', b'any other key cancels'))
+        assert b'Y confirm budget' in pages[-1]
+        combined = b''.join(pages)
+        assert saved in combined and b'| Expire: origin' in combined and b'\n Expire: origin' not in combined
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        ui.step(b'h', b'BAY / History', saved)
+        review()
+        later = cp('--label', 'later')
+        ui.step(b'Y', b'Budget not confirmed')
+        assert usage()['max_storage'] is None and later in cp('list')
+        review()
+        ui.step(b'Y', b'Budget saved. Expired: 2', b'origin')
+        assert usage()['max_storage'] == int(floor)
+        assert [point['id'] for point in json.loads(cp('list'))] == ['origin']
+    finally:
+        ui.abort()
+
+
 def mixed_history(bay, base, env, run):
     # Stage a local executable only to enroll. Never launch it or a model.
     tool = base / 'program'
@@ -676,6 +713,19 @@ def mixed_history(bay, base, env, run):
         storage = panel.step(b's', minimum, b'Rolling only:', b'Any key returns')
         assert len(storage.splitlines()) <= 12 and all(len(line) < 60 for line in storage.splitlines())
         panel.step(ESC, b'BAY / History', saved)
+        floor = str(usage['protected_and_pinned_bytes']).encode()
+        proposed = json.loads(run('checkpoint', 'budget', floor, '--id', ident, '-n'))
+        loss = proposed['usage']['expiring_details'][saved.decode()]
+        assert loss == dict(cause='manual', label='covered', coverage='workspace', session=True)
+        panel.step(b'L', b'Checkpoint budget', b'Enter previews')
+        frame = panel.step(floor + ENTER, b'BAY / Budget', b'Space next page')
+        pages = [frame]
+        while b'Space next page' in pages[-1]:
+            pages.append(panel.step(b' ', b'BAY / Budget', b'any other key cancels'))
+        assert b'Y confirm budget' in pages[-1]
+        assert all(part in b''.join(pages) for part in [saved, b'encrypted session', b'covered'])
+        panel.step(b'y', b'Cancelled', saved)
+        assert json.loads(run('checkpoint', 'usage', '--id', ident))['max_storage'] is None
         frame = panel.step(b'J', b'Saved journal', b'Recorded stop reason: error',
                            b'Last turn: outcome unknown', b'Changed files: not checked', BACK)
         assert b'private-' not in frame and neighbor not in frame and sid.encode() not in frame
@@ -1107,6 +1157,7 @@ def exercise(bay, base):
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
     channel_review(bay, base, env, run, ids)
     group_review(bay, base, env, run, ids)
+    history_budget(bay, base, env, run)
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     narrow_exchange(bay, base, env, run)

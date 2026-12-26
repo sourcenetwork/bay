@@ -40,9 +40,17 @@ struct Object {
     references: usize,
 }
 
+#[derive(Debug, Serialize)]
+pub struct Expiry {
+    pub cause: String,
+    pub label: Option<String>,
+    pub coverage: &'static str,
+    pub session: bool,
+}
+
 struct Charge {
     bytes: u64,
-    session: bool,
+    detail: Expiry,
     logical: u64,
     objects: HashSet<String>,
 }
@@ -74,6 +82,7 @@ impl Store {
             logical_bytes: 0,
             available_bytes: space.available_bytes,
             expiring: Vec::new(),
+            expiring_details: Default::default(),
             session_points: 0,
             expiring_sessions: Vec::new(),
             storage: None,
@@ -104,13 +113,13 @@ impl Store {
                 };
                 object.references += 1;
             }
-            let session = manifest.session.is_some();
-            usage.session_points += usize::from(session);
+            let (id, detail) = manifest.into_charge_identity();
+            usage.session_points += usize::from(detail.session);
             charges.insert(
-                manifest.id,
+                id,
                 Charge {
                     bytes,
-                    session,
+                    detail,
                     logical,
                     objects,
                 },
@@ -121,8 +130,8 @@ impl Store {
                 if usage.charged_bytes <= limit || Some(id.as_str()) == newest {
                     break;
                 }
-                let charge = charges
-                    .remove(id)
+                let (expired, charge) = charges
+                    .remove_entry(id)
                     .ok_or(Error::Invalid("invalid rolling storage reference"))?;
                 usage.charged_bytes -= charge.bytes;
                 usage.logical_bytes -= charge.logical;
@@ -135,7 +144,7 @@ impl Store {
                         usage.charged_bytes -= object.bytes;
                     }
                 }
-                if charge.session {
+                if charge.detail.session {
                     usage.session_points -= 1;
                     usage.expiring_sessions.push(id.clone());
                 }
