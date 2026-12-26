@@ -665,6 +665,11 @@ def mixed_history(bay, base, env, run):
         panel.step(ESC, QUIT)
         panel.resize(60, 12)
         panel.step(b'h', b'BAY / History', saved)
+        usage = json.loads(run('checkpoint', 'usage', '--id', ident))
+        minimum = f"Protected + pinned minimum: {usage['protected_and_pinned_bytes']}".encode()
+        storage = panel.step(b's', minimum, b'Rolling only:', b'Any key returns')
+        assert len(storage.splitlines()) <= 12 and all(len(line) < 60 for line in storage.splitlines())
+        panel.step(ESC, b'BAY / History', saved)
         frame = panel.step(b'J', b'Saved journal', b'Recorded stop reason: error',
                            b'Last turn: outcome unknown', b'Changed files: not checked', BACK)
         assert b'private-' not in frame and neighbor not in frame and sid.encode() not in frame

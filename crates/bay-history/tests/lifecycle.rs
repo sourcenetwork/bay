@@ -291,6 +291,7 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
 fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let file = ws.join("project/file");
+    let floor = bay_history::usage(&ws)?.charged_bytes;
     fs::write(&file, "shared with undo")?;
     save(&ws, "manual", None, Some(3))?;
     bay_history::restore(&ws, "origin", false, Some(3))?;
@@ -305,7 +306,17 @@ fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
             .len();
     }
     assert_eq!(impact.retiring_bytes, manifests);
-    let rolling = bay_history::usage(&ws)?.storage.unwrap().rolling_only_bytes;
+    let usage = bay_history::usage(&ws)?;
+    let inventory = usage.storage.unwrap();
+    assert_eq!(inventory.protected_and_pinned_bytes, floor);
+    let rolling = inventory.rolling_only_bytes;
+    assert!(usage.charged_bytes > floor + rolling);
+    assert_eq!(
+        bay_history::review_budget(&ws, Some(floor))?
+            .usage()
+            .charged_bytes,
+        floor
+    );
     let origin = impact.points.iter().find(|point| point.protected).unwrap();
     let protected = ws.join("history/manifests").join(&origin.manifest_sha256);
     assert_eq!(rolling, manifests - protected.metadata()?.len());
@@ -336,7 +347,13 @@ fn rolling_estimate_counts_shared_objects_once_and_excludes_pinned_data() -> Res
     );
     pin(&ws, &point, true, false, Some(3))?;
     let pinned = bay_history::usage(&ws)?;
-    let before = pinned.storage.unwrap().rolling_only_bytes;
+    let storage = pinned.storage.unwrap();
+    let before = storage.rolling_only_bytes;
+    let floor = storage.protected_and_pinned_bytes;
+    assert_eq!(floor, pinned.charged_bytes - before);
+    assert!(
+        matches!(bay_history::review_budget(&ws,Some(floor-1)),Err(Error::Budget{minimum,..}) if minimum==floor)
+    );
     assert!(before > 0 && before < pinned.charged_bytes - start);
     let budget = bay_history::review_budget(&ws, Some(pinned.charged_bytes - before))?;
     let after = bay_history::set_budget(&ws, &budget)?;

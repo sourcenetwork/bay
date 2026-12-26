@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Retention minimum (Partial).** Debug `dc7c29a97288d08d6583b07355843fe878a991037c5755da63f1c71b32a16cb2`: eight `bay-history` lifecycle/session cases (`budget usage rolling reset_counts`), three Draft budget/pin/fork cases, `scripts/rust-palette.py`, Clippy and Dylint passed. An exact minimum fit with shared Undo; one byte below the pinned minimum refused. History Storage agreed with `checkpoint usage` at 60×12. The minimum is not a prediction of physical free space.
+
 **W5 · Approved checkpoint compression (Partial).** Debug `5c2c29da045750e1b81d2e35199a01873da69fb991e5e552180c4b18f2589ca6`: six Draft policy cases, six CLI config cases, 17 profile tests, `bay-history` capture/lifecycle/session (35), `scripts/rust-palette.py`, Clippy and Dylint passed. Restore/publication/tree controls passed 13/13 with `--test-threads=1`; the parallel run returned `WouldBlock` once in `interrupted_collection_without_capture_is_not_a_ready_timeline`. Missing version-5 locks refused Undo capture before any marker or exchange.
 
 On the same synthetic 1,320,000-byte alternating random/space file, Beginning used 670,962 encoded object bytes with `auto`, 1,320,039 with `off`. A host-only save and shifted Draft added 41,990 and 146,542 bytes respectively. Both refused an oversized save without expiring earlier points. A separate 3 MiB plus 189 byte raw file survived paired capture and Restore with raw Undo data. These are object sizes, not disk-block savings or general performance targets.

@@ -26,6 +26,8 @@ pub struct Storage {
     /// st_blocks for the history root and its index, object and manifest stores.
     pub allocated_bytes: u64,
     pub undo_only_bytes: u64,
+    /// Minimum retention charge with the current protected point and pins.
+    pub protected_and_pinned_bytes: u64,
     /// Encoded bytes with no pins, protection or Undo references.
     pub rolling_only_bytes: u64,
     pub receipts: usize,
@@ -161,8 +163,10 @@ impl Store {
         // Simulate retiring all remaining rolling points together. A chunk
         // shared between them is counted once, unless Undo also needs it.
         let mut rolling_only_bytes = 0;
+        let mut protected_and_pinned_bytes = 0;
         for (id, charge) in charges {
             if id == self.state.protected || self.state.pins.contains(&id) {
+                protected_and_pinned_bytes = plus(protected_and_pinned_bytes, charge.bytes)?;
                 continue;
             }
             rolling_only_bytes = plus(rolling_only_bytes, charge.bytes)?;
@@ -171,6 +175,15 @@ impl Store {
                     .get_mut(&key)
                     .ok_or(Error::Invalid("invalid rolling object reference"))?;
                 object.references -= 1;
+            }
+        }
+        // Undo does not count toward the retention budget. Account for it
+        // only after computing the floor, even when it shares rolling data.
+        for object in retained.values() {
+            if object.references == 0 {
+                rolling_only_bytes = plus(rolling_only_bytes, object.bytes)?;
+            } else {
+                protected_and_pinned_bytes = plus(protected_and_pinned_bytes, object.bytes)?;
             }
         }
         let mut seen = HashSet::new();
@@ -184,16 +197,16 @@ impl Store {
                 )?;
                 for key in self.undo_tree(receipt)?.objects() {
                     if let Some(object) = retained.get_mut(key) {
-                        object.references = 1;
+                        if object.references == 0 {
+                            rolling_only_bytes -= object.bytes;
+                            object.references = 1;
+                        }
                     } else if !seen.contains(key) {
                         seen.insert(key.to_owned());
                         undo_only_bytes = plus(undo_only_bytes, stored_bytes(&self.objects, key)?)?;
                     }
                 }
             }
-        }
-        for object in retained.values().filter(|object| object.references == 0) {
-            rolling_only_bytes = plus(rolling_only_bytes, object.bytes)?;
         }
         let mut blocks = self.dir.symlink_metadata()?.blocks();
         for dir in [&self.dir, &self.objects, &self.manifests] {
@@ -209,6 +222,7 @@ impl Store {
                 .checked_mul(512)
                 .ok_or(Error::Invalid("allocated size overflow"))?,
             undo_only_bytes,
+            protected_and_pinned_bytes,
             rolling_only_bytes,
             receipts: self.state.receipts.len(),
             cleanup_pending: self.cleanup_pending()?,

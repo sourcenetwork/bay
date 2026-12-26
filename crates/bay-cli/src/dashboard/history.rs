@@ -129,6 +129,11 @@ fn storage(ws: &Path) -> Result<()> {
     writeln!(out, " Retention: {} / {budget}\r", usage.charged_bytes)?;
     writeln!(
         out,
+        " Protected + pinned minimum: {}\r",
+        details.protected_and_pinned_bytes
+    )?;
+    writeln!(
+        out,
         " Rolling only: {} (not free space)\r",
         details.rolling_only_bytes
     )?;
@@ -149,10 +154,10 @@ fn storage(ws: &Path) -> Result<()> {
         " Filesystem available: {} bytes\r\n Available inodes: {inodes}\r",
         usage.available_bytes
     )?;
-    writeln!(out, " Cleanup pending: {}\r", details.cleanup_pending)?;
     write!(
         out,
-        " Deletion may not free shared blocks. Any key returns."
+        " Cleanup pending: {} · Any key returns",
+        details.cleanup_pending
     )?;
     out.flush()?;
     drop(out);
