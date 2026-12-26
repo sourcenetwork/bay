@@ -49,6 +49,9 @@ pub(super) struct Args {
     /// Pause after at most N additional 1 MiB chunks (default: finish).
     #[arg(long, value_name = "N")]
     max_chunks: Option<NonZeroU64>,
+    /// Stop at an absolute chunk count, even on a repeated Resume.
+    #[arg(long,value_name="N",conflicts_with_all=["max_chunks","inspect","cancel","repair"])]
+    through_chunk: Option<NonZeroU64>,
     /// Pace new destination writes in bytes per second for this invocation.
     #[arg(long, value_name = "BYTES")]
     bytes_per_second: Option<NonZeroU64>,
@@ -146,6 +149,7 @@ impl TransferObserver {
             inspect: true,
             bytes_per_second: None,
             max_chunks: None,
+            through_chunk: None,
         })
     }
 
@@ -544,7 +548,11 @@ impl Stage {
         let mut verified = 0;
         let mut repaired = 0;
         let mut tail = 0;
-        let mut remaining = args.max_chunks.map_or(u64::MAX, NonZeroU64::get);
+        let mut remaining = if let Some(limit) = args.through_chunk {
+            limit.get().saturating_sub(present / CHUNK)
+        } else {
+            args.max_chunks.map_or(u64::MAX, NonZeroU64::get)
+        };
         while verified < plan.size {
             let n = CHUNK.min(plan.size - verified);
             let bytes = &mut buf[..n as usize];
@@ -701,6 +709,18 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
         return stage.inspect(&plan, args, &key);
     }
     let present = stage.payload.metadata()?.len();
+    // An earlier call may have reached the ceiling or left a torn suffix
+    // beyond it. Recheck the durable prefix without truncating or publishing.
+    if !stage.published
+        && args
+            .through_chunk
+            .is_some_and(|limit| required_chunk(present, plan.size) > limit.get())
+    {
+        // The previous writer may have died after extending the payload
+        // but before syncing it. Match the normal paused Resume barrier.
+        stage.payload.sync_all()?;
+        return stage.inspect(&plan, args, &key);
+    }
     stage.publish_step(&plan, args, &key, present)
 }
 

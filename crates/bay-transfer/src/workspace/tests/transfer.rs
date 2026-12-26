@@ -452,6 +452,65 @@ fn transfer_rechecks_chunks_and_resumes_a_torn_append() -> Result<()> {
 }
 
 #[test]
+fn absolute_ceiling_survives_retry_torn_suffix_and_lost_publication_reply() -> Result<()> {
+    let f = Fixture::new(3 * MIB)?;
+    let begin = f.options(&["--through-chunk", "1"])?;
+    assert_eq!(begin["verified_chunks"], 1);
+    let id = begin["transfer_id"].as_str().unwrap();
+    let resume = |n: &str| f.options(&["--resume", id, "--through-chunk", n]);
+    assert_eq!(resume("1")?, f.inspect(id)?);
+    let wire = fs::read(&f.source)?;
+    let payload = f.stage(id).join("payload");
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(&wire[MIB..MIB + 13], MIB as u64)?;
+    assert_eq!(resume("1")?["verified_bytes"], MIB);
+    assert_eq!(file.metadata()?.len(), MIB as u64 + 13);
+    let step = resume("2")?;
+    assert_eq!(step["reused_tail_bytes"], 13);
+    assert_eq!(step["copied_bytes"], MIB - 13);
+    assert_eq!(resume("2")?, f.inspect(id)?);
+    assert_eq!(resume("1")?["verified_chunks"], 2);
+    file.write_all_at(&wire[2 * MIB..], (2 * MIB) as u64)?;
+    file.sync_all()?;
+    assert_eq!(resume("3")?["phase"], "staged");
+    assert!(!f.out.exists());
+    assert_eq!(resume("4")?["phase"], "complete");
+    assert_eq!(resume("1")?, f.inspect(id)?);
+    assert_eq!(fs::read(&f.out)?, wire);
+    Ok(())
+}
+
+#[test]
+fn absolute_ceiling_rechecks_prefix_and_rejects_incompatible_options() -> Result<()> {
+    let f = Fixture::new(MIB)?;
+    assert!(f.options(&["--through-chunk", "0"]).is_err());
+    let pause = f.copy(None, "1")?;
+    let id = pause["transfer_id"].as_str().unwrap();
+    for extra in [
+        &["--inspect"][..],
+        &["--repair"],
+        &["--cancel"],
+        &["--max-chunks", "1"],
+    ] {
+        assert!(
+            f.options(&[&["--resume", id, "--through-chunk", "1"][..], extra].concat())
+                .is_err()
+        );
+    }
+    let file = File::options()
+        .write(true)
+        .open(f.stage(id).join("payload"))?;
+    let byte = fs::read(&f.source)?[0] ^ 1;
+    file.write_all_at(&[byte], 0)?;
+    assert!(matches!(
+        f.options(&["--resume", id, "--through-chunk", "1"]),
+        Err(Error::Chunk)
+    ));
+    assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
 fn repeated_begin_observes_without_progress_and_refuses_another_target() -> Result<()> {
     let mut f = Fixture::new(MIB)?;
     let id = uuid::Uuid::new_v4().to_string();

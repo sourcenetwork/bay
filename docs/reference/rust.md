@@ -1009,6 +1009,8 @@ bay verify --key "$lab/key" "$lab/second.bay"
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
 
+**Retry without extending the copy.** Use `--through-chunk 5` instead of `--max-chunks 5` for an absolute ceiling. Repeating Resume with the same ceiling rechecks the first five chunks without copying a sixth. Raise the ceiling to continue, or omit it to finish. A lower ceiling never removes earlier progress. A partially written chunk counts only after verification, and a fully staged file needs a ceiling covering its final chunk to publish. Repeat the ceiling on every invocation; it is not a persistent quota. You can combine it with the rate limit, not with Inspect, Repair or Cancel.
+
 If a launcher might lose the **first** response, generate and persist a fresh UUID before starting and pass `--begin UUID`. Retry with the same UUID, key, archive and output. Once the journal exists, repeating Begin only inspects it, even if the first call paused. IDs are scoped to the destination directory, not a global registry. Use `--resume UUID` to continue copying.
 
 When you have a separately retained backup receipt, include `--sha256` **from the first call**. Repeat the same pin on Begin, Resume, Inspect, Repair, Cancel and the adapter launcher. A missing or different pin cannot resume a pinned journal. A journal started without one cannot be upgraded in place.
