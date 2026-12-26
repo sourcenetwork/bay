@@ -91,6 +91,16 @@ impl Lab {
         serde_json::from_str(&raw).unwrap()
     }
 
+    fn inventory(&self) -> Value {
+        let raw = self.ok(&["sealed", "audit", "--inventory", "--id", &self.id]);
+        assert!(
+            !raw.contains("schema")
+                && !raw.contains("sha256")
+                && !raw.contains(text(self.dir.path()))
+        );
+        serde_json::from_str(&raw).unwrap()
+    }
+
     fn list(&self) -> Vec<Value> {
         serde_json::from_str(&self.ok(&["sealed", "list", "--id", &self.id])).unwrap()
     }
@@ -182,6 +192,9 @@ fn audit_intent_is_required_before_input_access_and_never_implies_success() {
     assert_eq!(events[0]["operation"], "capture");
     assert_eq!(events[0]["outcome"], "unknown");
     assert!(lab.list().is_empty());
+    let report = lab.inventory();
+    assert_eq!(report["unknown_absent"][0], events[0]["revision"]);
+    assert_eq!(report["completed_missing"], serde_json::json!([]));
 }
 
 #[test]
@@ -300,6 +313,54 @@ fn identity(keygen: &Path, dest: &Path) -> String {
         .unwrap();
     assert!(public.status.success());
     String::from_utf8(public.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_inventory_detects_missing_publication_without_replaying_unknowns() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    lab.key = identity(&tools.join("age-keygen"), &lab.dir.path().join("identity"));
+    assert!(lab.capture(&lab.input, Some(&lab.plan())).status.success());
+    let revision = lab.list()[0]["revision"].clone();
+    let original = lab.audit();
+    let report = lab.inventory();
+    assert_eq!(report["completed_retained"], 1);
+    let dir = lab.root.join("sealed").join(&lab.id);
+    let withheld = lab.dir.path().join("withheld");
+    fs::rename(&dir, &withheld).unwrap();
+    let missing = lab.inventory();
+    assert_eq!(missing["completed_missing"], serde_json::json!([revision]));
+    assert_eq!(missing["retained"], 0);
+    for args in [
+        vec!["manifest", "--id", &lab.id],
+        vec!["sealed", "list", "--id", &lab.id],
+    ] {
+        let failed = lab.run(&args);
+        assert!(!failed.status.success() && failed.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("audit --inventory"));
+    }
+    assert_eq!(lab.audit(), original);
+    fs::rename(withheld, &dir).unwrap();
+    assert_eq!(lab.inventory(), report);
+    let path = lab
+        .root
+        .join("sealed-audit")
+        .join(&lab.id)
+        .join(original[0]["correlation"].as_str().unwrap());
+    let mut interrupted = original[0].clone();
+    interrupted["outcome"] = "unknown".into();
+    fs::write(&path, serde_json::to_vec(&interrupted).unwrap()).unwrap();
+    assert_eq!(
+        lab.inventory()["unknown_retained"],
+        serde_json::json!([revision])
+    );
+    assert_eq!(lab.audit(), vec![interrupted]);
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        lab.inventory()["unattributed"],
+        serde_json::json!([revision])
+    );
 }
 
 #[test]
@@ -661,6 +722,10 @@ fn native_age_withdrawal_intent_blocks_stale_exports_before_publication() {
             fs::write(&path, serde_json::to_vec(&event).unwrap()).unwrap();
         }
         assert_eq!(lab.list()[0]["withdrawal_pending"], true);
+        assert_eq!(
+            lab.inventory()["pending_withdrawals"],
+            serde_json::json!([revision])
+        );
         let manifest: Value =
             serde_json::from_str(&lab.ok(&["manifest", "--id", &lab.id])).unwrap();
         assert_eq!(manifest["sealed"]["withdrawal_pending"], 1);
@@ -906,6 +971,16 @@ fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
         );
         assert!(!proof(&extra, &flags).status.success());
         assert_eq!(destination.ok(&["sealed", "list", "--id", &new]), "[]");
+        let local: Value = serde_json::from_str(&destination.ok(&[
+            "sealed",
+            "audit",
+            "--inventory",
+            "--id",
+            &new,
+        ]))
+        .unwrap();
+        assert_eq!(local["completed_missing"], serde_json::json!([]));
+        assert_eq!(local["completed_retained"], 0);
         let audit = destination.ok(&["sealed", "audit", "--id", &new]);
         assert!(
             audit.contains("completed") && !audit.contains("schema") && !audit.contains(digest)
@@ -1097,6 +1172,27 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
             serde_json::from_str(&raw).unwrap()
         };
         let initial = preview_backup();
+        let local = lab.root.join("sealed").join(&lab.id);
+        let withheld = lab.dir.path().join("withheld-revisions");
+        fs::rename(&local, &withheld).unwrap();
+        assert_eq!(
+            lab.inventory()["completed_missing"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let stale = lab.run(
+            &[
+                &backup[..],
+                &["--confirm", initial["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        );
+        assert!(!stale.status.success() && stale.stdout.is_empty() && !archive.exists());
+        assert!(!lab.run(&[&backup[..], &["-n"]].concat()).status.success());
+        fs::rename(withheld, local).unwrap();
+        assert_eq!(preview_backup()["plan_id"], initial["plan_id"]);
         let result = lab.ok(&revoke);
         let revised = preview_backup();
         let before = &manifest["sealed"];

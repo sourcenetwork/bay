@@ -191,7 +191,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed validate REVISION --identity FILE --age BIN --age-sha256 HEX {-n | --confirm PLAN} < RECORD.json
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
-  bay sealed audit [--unknown | --budget REVISION]   inspect decisions or validation attempts
+  bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts
   bay observe | catalog query            record or display private observations
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE

@@ -124,16 +124,11 @@ pub(crate) fn inventory(root: &Path, id: Uuid) -> Result<Vec<String>> {
 // Keep withdrawal itself independent of reading the audit for other actions.
 fn policy_records(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
     let mut rows = receipts(root, id)?;
-    let mut active = rows
-        .iter_mut()
-        .filter(|row| row.receipt.portable && row.export_withdrawn_unix.is_none())
-        .peekable();
-    if active.peek().is_some() {
-        let blocked = audit::withdrawals(root, id)?;
-        for row in active {
-            row.withdrawal_pending = blocked.contains(&row.receipt.revision);
-        }
-    }
+    let audit = audit::reconcile(root, id, &mut rows)?;
+    require!(
+        audit.completed_missing.is_empty(),
+        "missing sealed revisions; check bay sealed audit --inventory and recover the original host records"
+    );
     Ok(rows)
 }
 

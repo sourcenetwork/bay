@@ -112,12 +112,60 @@ fn withdrawal(event: &Decision) -> bool {
     event.operation == Operation::Withdraw && event.outcome != Outcome::Denied
 }
 
-pub(super) fn withdrawals(root: &Path, id: Uuid) -> Result<std::collections::HashSet<Uuid>> {
-    Ok(list(root, id)?
-        .iter()
-        .filter(|event| withdrawal(event))
-        .map(|event| event.revision)
-        .collect())
+#[derive(Default, Serialize)]
+pub(super) struct Inventory {
+    retained: usize,
+    completed_retained: usize,
+    pub completed_missing: Vec<Uuid>,
+    unknown_retained: Vec<Uuid>,
+    unknown_absent: Vec<Uuid>,
+    unattributed: Vec<Uuid>,
+    pending_withdrawals: Vec<Uuid>,
+}
+
+// Only a completed local capture promises that a revision was published.
+// Kit verification refers to a different workspace's input. Unknown intents
+// remain unknown even when an intact local ciphertext is found.
+pub(super) fn reconcile(root: &Path, id: Uuid, rows: &mut [super::Revision]) -> Result<Inventory> {
+    let mut report = Inventory {
+        retained: rows.len(),
+        ..Inventory::default()
+    };
+    let mut captures = std::collections::BTreeMap::new();
+    let mut blocked = std::collections::HashSet::new();
+    for event in list(root, id)? {
+        if withdrawal(&event) {
+            blocked.insert(event.revision);
+        } else if event.operation == Operation::Capture && event.outcome != Outcome::Denied {
+            require!(
+                captures.insert(event.revision, event.outcome).is_none(),
+                "duplicate sealed capture decision"
+            );
+        }
+    }
+    for row in rows {
+        let revision = row.receipt.revision;
+        match captures.remove(&revision) {
+            Some(Outcome::Completed) => report.completed_retained += 1,
+            Some(Outcome::Unknown) => report.unknown_retained.push(revision),
+            _ => report.unattributed.push(revision),
+        }
+        if row.receipt.portable
+            && row.export_withdrawn_unix.is_none()
+            && blocked.contains(&revision)
+        {
+            row.withdrawal_pending = true;
+            report.pending_withdrawals.push(revision);
+        }
+    }
+    for (revision, outcome) in captures {
+        if outcome == Outcome::Completed {
+            report.completed_missing.push(revision);
+        } else {
+            report.unknown_absent.push(revision);
+        }
+    }
+    Ok(report)
 }
 
 fn attempts(root: &Path, id: Uuid, revision: Uuid, op: Operation) -> Result<Vec<Decision>> {
@@ -155,6 +203,9 @@ pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<()> {
     use crate::actions::output;
     match args {
         [] => output(&list(root, id)?),
+        [flag] if flag == "--inventory" => {
+            output(&reconcile(root, id, &mut super::receipts(root, id)?)?)
+        }
         [flag] if flag == "--unknown" => {
             let mut events = list(root, id)?;
             events.retain(|event| event.outcome == Outcome::Unknown);
@@ -173,7 +224,7 @@ pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<()> {
             output(&validation_budget(revision, &events))
         }
         _ => Err(Error::Refused(
-            "sealed audit [--unknown | --budget REVISION]".into(),
+            "sealed audit [--unknown | --inventory | --budget REVISION]".into(),
         )),
     }
 }
