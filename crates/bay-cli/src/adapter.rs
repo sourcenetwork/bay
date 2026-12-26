@@ -25,11 +25,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         [cmd, id, options @ ..]
             if matches!(
                 cmd.as_str(),
-                "resources" | "terminals" | "status" | "trials" | "history"
+                "resources" | "traffic" | "terminals" | "status" | "trials" | "history"
             ) =>
         {
             let feature = match (cmd.as_str(), options) {
                 ("resources", []) => api::resources::FEATURE,
+                ("traffic", []) => api::traffic::FEATURE,
                 ("terminals", []) => api::terminals::FEATURE,
                 ("trials", []) => api::trials::FEATURE,
                 ("history", []) => api::history::FEATURE,
@@ -60,7 +61,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter resources UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -131,6 +132,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     State::Stale
                 }
                 (
+                    api::traffic::FEATURE,
+                    Action::Traffic {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::history::FEATURE,
                     Action::History {
                         owner,
@@ -184,7 +193,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                         State::Stale
                     } else {
                         'sample: {
-                            let started = matches!(
+                            let mut started = matches!(
                                 *feature,
                                 api::status::FEATURE
                                     | api::status::GIT_FEATURE
@@ -193,6 +202,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                             )
                             .then(api::resources::now_ms);
                             let reading = match *feature {
+                                api::traffic::FEATURE => {
+                                    let sample =
+                                        crate::resource_view::traffic::Reading::read(ws, cfg)
+                                            .observation();
+                                    // A cached sample can already be nearly a second old.
+                                    started = Some(sample.monotonic_ms);
+                                    Some(serde_json::to_vec(&sample)?)
+                                }
                                 api::history::FEATURE => match recent(ws, cfg, started.unwrap()) {
                                     Ok(value) => Some(serde_json::to_vec(&value)?),
                                     Err(state) => break 'sample state,
@@ -439,6 +456,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
     use crate::group::Observation;
     let id = match action {
         Action::Resources { .. }
+        | Action::Traffic { .. }
         | Action::Terminals { .. }
         | Action::Trials { .. }
         | Action::History { .. }

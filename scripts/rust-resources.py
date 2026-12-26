@@ -567,6 +567,13 @@ def exercise(bay, root, delegated):
             assert reading['workspace_id'] == relay and reading['state'] == 'observed', reading
             assert set(reading) == {'schema', 'workspace_id', 'generation', 'monotonic_ms', 'run_epoch',
                                     'state', 'from_workspace_bytes', 'to_workspace_bytes'}
+            with api['connect'](bay, env, ['broker_traffic_v1'], ['traffic', relay]) as client:
+                result, data, err = api['call'](client, dict(binding, op='traffic', workspace=relay,
+                                                             generation=reading['generation']))
+                assert result['state'] == 'ready' and not err
+                assert json.loads(data) == dict(workspace_id=relay, generation=reading['generation'],
+                    monotonic_ms=reading['monotonic_ms'], traffic={k: reading[k] for k in (
+                        'state', 'run_epoch', 'from_workspace_bytes', 'to_workspace_bytes')})
             return reading
         for cycle in range(2):
             with pane('open', relay) as (send, expect, _, _):

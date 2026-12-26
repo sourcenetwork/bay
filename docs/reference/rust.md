@@ -1509,6 +1509,12 @@ For a local status display, launch `bay adapter resources UUID` with the **works
 
 The pipe accepts no execution, start, transfer or other workspace requests. Replacing the registered directory or changing its configuration retires the connection on observation. Recheck the UUID and generation and reconnect, never follow a changed name. Sample only when visible; use the host boot clock and run epoch, not a wall-clock timestamp. `stopped` and `unavailable` have no run counters. A stalled reader cannot keep a workload alive or force a backlog of measurements.
 
+### Read-only broker traffic pipe
+
+Use `bay adapter traffic UUID` with `broker_traffic_v1` and `client.traffic(&owner, uuid, generation)`. This permission is separate from `resources_v1`. Only the `traffic` request with that owner, workspace UUID, generation and empty input is accepted. There is no permission to send requests, grant a route, start a terminal or execute a task.
+
+`traffic.state` is `observed`, `stopped`, `disabled`, `unsupported` or `unavailable`. Only `observed` carries `run_epoch`, `from_workspace_bytes` and `to_workspace_bytes`. These are cumulative **broker socket** bytes including refusals, not external traffic or billing. Ignore repeated samples with the same `monotonic_ms`; never subtract totals across epochs. Read only while visible. The terminal supervisor shares its one-second sample across clients. A sample aged two seconds is no longer usable. Reconnect after `stale`.
+
 ### Read-only terminal occupancy
 
 Launch `bay adapter terminals UUID` separately and require `bay_execution::terminals::FEATURE` (`terminal_occupancy_v1`). Call `client.terminals(&owner, uuid, generation)` using the same trusted inputs. The `terminals` action has no binary input. Neither observation pipe can request the other's data.

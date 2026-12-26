@@ -2,19 +2,7 @@
 use super::{Config, Path, Uuid, bytes, now_ms, runtime};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "state", deny_unknown_fields)]
-enum Traffic {
-    Stopped,
-    Disabled,
-    Unsupported,
-    Unavailable,
-    Observed {
-        run_epoch: Uuid,
-        from_workspace_bytes: u64,
-        to_workspace_bytes: u64,
-    },
-}
+use bay_execution::traffic::{Observation, Traffic};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct Reading {
@@ -54,8 +42,8 @@ impl Reading {
                 from_workspace_bytes,
                 to_workspace_bytes,
             },
-            None if cfg.network.mode == "off" => Traffic::Disabled,
-            None => Traffic::Unavailable,
+            None if cfg.network.mode == "off" => Traffic::Disabled {},
+            None => Traffic::Unavailable {},
         };
         let reading = Self::new(cfg, traffic);
         *cache = Some(reading);
@@ -64,44 +52,45 @@ impl Reading {
 
     fn valid_for(&self, workspace: Uuid, generation: u64, enabled: bool, now: u64) -> bool {
         let valid = match self.traffic {
-            Traffic::Observed { run_epoch, .. } => {
-                enabled && bay_execution::resources::valid_epoch(run_epoch)
-            }
-            Traffic::Disabled => !enabled,
-            Traffic::Unavailable => true,
+            Traffic::Observed { .. } => enabled,
+            Traffic::Disabled {} => !enabled,
+            Traffic::Unavailable {} => true,
             _ => false,
         };
-        valid
-            && self.schema == 1
-            && self.workspace_id == workspace
-            && self.generation == generation
-            && now
-                .checked_sub(self.monotonic_ms)
-                .is_some_and(|age| age < 2000)
+        valid && self.schema == 1 && self.observation().valid_for(workspace, generation, now)
     }
 
-    pub(super) fn read(ws: &Path, cfg: &Config) -> Self {
+    pub(crate) fn observation(&self) -> Observation {
+        Observation {
+            workspace_id: self.workspace_id,
+            generation: self.generation,
+            monotonic_ms: self.monotonic_ms,
+            traffic: self.traffic,
+        }
+    }
+
+    pub(crate) fn read(ws: &Path, cfg: &Config) -> Self {
         if super::current(ws, cfg).is_err() {
-            return Self::new(cfg, Traffic::Unavailable);
+            return Self::new(cfg, Traffic::Unavailable {});
         }
         let reading = Self::observe(ws, cfg);
         if super::current(ws, cfg).is_err() {
-            return Self::new(cfg, Traffic::Unavailable);
+            return Self::new(cfg, Traffic::Unavailable {});
         }
         reading
     }
 
     fn observe(ws: &Path, cfg: &Config) -> Self {
         if cfg.barrier.private_kernel() {
-            return Self::new(cfg, Traffic::Unsupported);
+            return Self::new(cfg, Traffic::Unsupported {});
         }
         let Ok(mut stream) = runtime::connect(ws) else {
             return Self::new(
                 cfg,
                 if runtime::state(ws) == "stopped" {
-                    Traffic::Stopped
+                    Traffic::Stopped {}
                 } else {
-                    Traffic::Unavailable
+                    Traffic::Unavailable {}
                 },
             );
         };
@@ -111,16 +100,16 @@ impl Reading {
             .ok()
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
             .filter(|s| s.valid_for(cfg.id, cfg.generation, cfg.network.mode != "off", now_ms()))
-            .unwrap_or_else(|| Self::new(cfg, Traffic::Unavailable))
+            .unwrap_or_else(|| Self::new(cfg, Traffic::Unavailable {}))
     }
 
     pub(super) fn lines(&self) -> Vec<String> {
         let mut lines = vec!["Broker sockets only, not total network traffic.".into()];
         match self.traffic {
-            Traffic::Stopped => lines.push("Stopped. No current run.".into()),
-            Traffic::Disabled => lines.push("Network off. No workspace broker.".into()),
-            Traffic::Unsupported => lines.push("Guest traffic is not measured.".into()),
-            Traffic::Unavailable => lines.push("Broker reading unavailable.".into()),
+            Traffic::Stopped {} => lines.push("Stopped. No current run.".into()),
+            Traffic::Disabled {} => lines.push("Network off. No workspace broker.".into()),
+            Traffic::Unsupported {} => lines.push("Guest traffic is not measured.".into()),
+            Traffic::Unavailable {} => lines.push("Broker reading unavailable.".into()),
             Traffic::Observed {
                 run_epoch,
                 from_workspace_bytes,

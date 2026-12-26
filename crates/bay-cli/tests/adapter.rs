@@ -363,6 +363,61 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
 }
 
 #[test]
+fn traffic_observation_is_distinct_from_resources_and_route_authority() {
+    use bay_execution::traffic::{FEATURE, Traffic};
+    let host = Host::new();
+    let mut ordinary = host.connect();
+    let target = ordinary.inspect(host.id);
+    let mut pipe = host.pipe(&["traffic", &host.id.to_string()], FEATURE);
+    let query = || Action::Traffic {
+        workspace: host.id,
+        owner: target.owner.clone(),
+        generation: target.generation,
+    };
+    assert_eq!(
+        pipe.client
+            .traffic(&target.owner, host.id, target.generation)
+            .unwrap()
+            .traffic,
+        Traffic::Stopped {}
+    );
+    assert_eq!(ordinary.call(query(), &[]).0.state, State::Unsupported);
+    let mut resources = host.pipe(
+        &["resources", &host.id.to_string()],
+        bay_execution::resources::FEATURE,
+    );
+    assert_eq!(resources.call(query(), &[]).0.state, State::PolicyDenied);
+    for (action, input) in [
+        (query(), &b"x"[..]),
+        (
+            Action::Resources {
+                workspace: host.id,
+                owner: target.owner.clone(),
+                generation: target.generation,
+            },
+            &[][..],
+        ),
+        (
+            exec(&target, Uuid::new_v4(), "touch forbidden", 1000),
+            &[][..],
+        ),
+    ] {
+        let (reply, out, err) = pipe.call(action, input);
+        assert_eq!(reply.state, State::PolicyDenied);
+        assert!(out.is_empty() && err.is_empty() && reply.target.is_none());
+    }
+    assert!(matches!(
+        pipe.client
+            .traffic(&target.owner, Uuid::new_v4(), target.generation),
+        Err(bay_execution::Error::Traffic(State::Stale))
+    ));
+    host.cli(&["rename", "changed", "--id", &host.id.to_string()]);
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+    assert!(!host.workspace().join("control.sock").exists());
+    assert!(!host.workspace().join("project/forbidden").exists());
+}
+
+#[test]
 fn terminal_observers_do_not_inherit_resource_or_batch_access() {
     use bay_execution::terminals::{FEATURE, Occupancy};
     let host = Host::new();

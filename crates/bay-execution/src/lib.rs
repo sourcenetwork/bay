@@ -10,6 +10,7 @@ mod progress;
 pub mod resources;
 pub mod status;
 pub mod terminals;
+pub mod traffic;
 pub mod trials;
 pub use progress::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase, TransferProgress};
 mod pipes;
@@ -33,6 +34,8 @@ pub enum Error {
     Transfer(State),
     #[error("resource observation unavailable: {0:?}")]
     Resources(State),
+    #[error("broker observation unavailable: {0:?}")]
+    Traffic(State),
     #[error("terminal observation unavailable: {0:?}")]
     Terminals(State),
     #[error("workspace status unavailable: {0:?}")]
@@ -126,6 +129,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Traffic {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     History {
         owner: String,
         workspace: Uuid,
