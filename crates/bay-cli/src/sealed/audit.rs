@@ -108,8 +108,31 @@ pub(super) struct Budget {
     remaining: usize,
 }
 
+fn withdrawal(event: &Decision) -> bool {
+    event.operation == Operation::Withdraw && event.outcome != Outcome::Denied
+}
+
+pub(super) fn withdrawals(root: &Path, id: Uuid) -> Result<std::collections::HashSet<Uuid>> {
+    Ok(list(root, id)?
+        .iter()
+        .filter(|event| withdrawal(event))
+        .map(|event| event.revision)
+        .collect())
+}
+
 fn attempts(root: &Path, id: Uuid, revision: Uuid, op: Operation) -> Result<Vec<Decision>> {
     let mut events = list(root, id)?;
+    // Both direct export and signed kit selection require this cursor.
+    // A crash after the intent but before the directory rename must not
+    // leave a previously reviewed export usable.
+    if op == Operation::Export {
+        require!(
+            !events
+                .iter()
+                .any(|event| event.revision == revision && withdrawal(event)),
+            "sealed withdrawal pending; finish with bay sealed withdraw. This revision cannot be exported."
+        );
+    }
     events.retain(|e| e.operation == op && e.revision == revision && e.outcome != Outcome::Denied);
     Ok(events)
 }

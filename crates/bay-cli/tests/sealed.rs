@@ -590,6 +590,108 @@ fn decrypt(binary: &Path, identity: &Path, record: &Path) -> Output {
 
 #[test]
 #[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_withdrawal_intent_blocks_stale_exports_before_publication() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let base = lab.dir.path();
+    fs::set_permissions(base, Permissions::from_mode(0o700)).unwrap();
+    lab.key = identity(&tools.join("age-keygen"), &base.join("identity"));
+    lab.portable = true;
+    assert!(lab.capture(&lab.input, Some(&lab.plan())).status.success());
+    let rows = lab.list();
+    let revision = rows[0]["revision"].as_str().unwrap();
+    let dir = lab.root.join("sealed").join(&lab.id);
+    let only = || fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let active = only();
+    let key = base.join("key");
+    lab.ok(&["keygen", text(&key)]);
+    let signing = base.join("signer");
+    lab.ok(&["profile", "keygen", "--out", text(&signing)]);
+    let kit = base.join("kit");
+    let out = base.join("record.age");
+    let direct = [
+        "sealed",
+        "export",
+        revision,
+        "--id",
+        &lab.id,
+        "--out",
+        text(&out),
+    ];
+    let bundle = [
+        "kit",
+        "export",
+        "--id",
+        &lab.id,
+        "--key",
+        text(&key),
+        "--sign-key",
+        text(&signing),
+        "--out",
+        text(&kit),
+        "--sealed",
+        revision,
+    ];
+    let withdraw = ["sealed", "withdraw", revision, "--id", &lab.id];
+    let preview = |args: &[&str]| -> String {
+        let plan: Value = serde_json::from_str(&lab.ok(&[args, &["-n"]].concat())).unwrap();
+        plan["plan_id"].as_str().unwrap().to_owned()
+    };
+    let first = preview(&direct);
+    let second = preview(&bundle);
+    let approval = preview(&withdraw);
+    let confirm = [&withdraw[..], &["--confirm", &approval]].concat();
+    lab.ok(&confirm);
+    // Keep the durable audit but restore just the old inventory directory.
+    fs::rename(only(), &active).unwrap();
+    let mut event = lab
+        .audit()
+        .into_iter()
+        .find(|e| e["operation"] == "withdraw")
+        .unwrap();
+    let path = lab
+        .root
+        .join("sealed-audit")
+        .join(&lab.id)
+        .join(event["correlation"].as_str().unwrap());
+    for outcome in ["completed", "unknown"] {
+        if outcome == "unknown" {
+            // Crash between the intent and publishing the withdrawal.
+            event["outcome"] = "unknown".into();
+            fs::write(&path, serde_json::to_vec(&event).unwrap()).unwrap();
+        }
+        assert_eq!(lab.list()[0]["withdrawal_pending"], true);
+        let manifest: Value =
+            serde_json::from_str(&lab.ok(&["manifest", "--id", &lab.id])).unwrap();
+        assert_eq!(manifest["sealed"]["withdrawal_pending"], 1);
+        assert_eq!(manifest["sealed"]["eligible_for_separate_export"], 0);
+        for (args, plan) in [(&direct[..], &first), (&bundle[..], &second)] {
+            for flags in [vec!["-n"], vec!["--confirm", plan.as_str()]] {
+                let result = lab.run(&[args, &flags].concat());
+                assert!(!result.status.success() && result.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&result.stderr).contains("withdrawal pending"));
+            }
+        }
+        assert!(!kit.exists() && !out.exists());
+        assert!(!lab.audit().iter().any(|e| e["operation"] == "export"));
+    }
+    lab.ok(&confirm);
+    let retired = lab.list();
+    assert!(retired[0]["export_withdrawn_unix"].is_u64());
+    assert!(retired[0].get("withdrawal_pending").is_none());
+    assert_eq!(
+        retired[0]["ciphertext_sha256"],
+        rows[0]["ciphertext_sha256"]
+    );
+    assert!(
+        lab.audit()
+            .iter()
+            .any(|event| event["outcome"] == "unknown")
+    );
+}
+
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
 fn native_age_configuration_kit_has_only_reviewed_portable_ciphertext() {
     let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
     let mut lab = Lab::new(tools.join("age"));

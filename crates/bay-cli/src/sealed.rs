@@ -87,6 +87,8 @@ struct Revision {
     receipt: Receipt,
     #[serde(skip_serializing_if = "Option::is_none")]
     export_withdrawn_unix: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    withdrawal_pending: bool,
 }
 
 impl Revision {
@@ -118,11 +120,29 @@ pub(crate) fn inventory(root: &Path, id: Uuid) -> Result<Vec<String>> {
     Ok(hashes)
 }
 
+// Observe durable withdrawal intents as well as published directory names.
+// Keep withdrawal itself independent of reading the audit for other actions.
+fn policy_records(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
+    let mut rows = receipts(root, id)?;
+    let mut active = rows
+        .iter_mut()
+        .filter(|row| row.receipt.portable && row.export_withdrawn_unix.is_none())
+        .peekable();
+    if active.peek().is_some() {
+        let blocked = audit::withdrawals(root, id)?;
+        for row in active {
+            row.withdrawal_pending = blocked.contains(&row.receipt.revision);
+        }
+    }
+    Ok(rows)
+}
+
 // The ciphertext stays byte-identical on withdrawal. Commit separately
 // to the host's current export decisions without listing private slot names.
 pub(crate) fn coverage(root: &Path, id: Uuid) -> Result<serde_json::Value> {
-    let records = receipts(root, id)?;
+    let records = policy_records(root, id)?;
     let mut hashes = Vec::with_capacity(records.len());
+    let mut pending = 0usize;
     let mut local_only = 0usize;
     let mut withdrawn = 0usize;
     for record in &records {
@@ -131,13 +151,16 @@ pub(crate) fn coverage(root: &Path, id: Uuid) -> Result<serde_json::Value> {
             local_only += 1;
         } else if record.export_withdrawn_unix.is_some() {
             withdrawn += 1;
+        } else if record.withdrawal_pending {
+            pending += 1;
         }
     }
     hashes.sort_unstable();
     Ok(json!({
         "local_revisions":records.len(), "inventory_sha256":config::digest(&hashes)?,
         "included_in_backup":false, "local_only":local_only, "withdrawn":withdrawn,
-        "eligible_for_separate_export":records.len()-local_only-withdrawn,
+        "withdrawal_pending":pending,
+        "eligible_for_separate_export":records.len()-local_only-withdrawn-pending,
         "policy_sha256":config::digest(&("sealed-coverage.v1",id,&records))?
     }))
 }
@@ -195,6 +218,7 @@ fn receipts(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
         let revision = Revision {
             receipt: row,
             export_withdrawn_unix: withdrawn,
+            withdrawal_pending: false,
         };
         require!(
             name == revision.name(&owner)?.as_str()
@@ -305,7 +329,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let _workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
-        Some("list") if args.len() == 2 => actions::output(&receipts(root, cfg.id)?),
+        Some("list") if args.len() == 2 => actions::output(&policy_records(root, cfg.id)?),
         Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
         Some("export") => export::run(root, &registry, &cfg, &args[1..]),
         Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
