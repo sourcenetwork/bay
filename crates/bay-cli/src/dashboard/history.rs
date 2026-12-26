@@ -806,17 +806,21 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
         match key.code {
             KeyCode::Char('Z') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match reset::review(root, row, &ws) {
-                    Ok(reset::Outcome::Replaced { cleanup_pending }) => {
+                    Ok(reset::Outcome::Unchanged(status)) => status.into(),
+                    Ok(result) => {
                         points = load()?;
                         filtered = Filter::All;
                         at = 0;
-                        if cleanup_pending {
-                            " New Beginning protected. Cleanup pending.".into()
-                        } else {
-                            " New Beginning protected. Files unchanged.".into()
+                        match result {
+                            reset::Outcome::CleanupPending => {
+                                " New Beginning protected. Cleanup pending.".into()
+                            }
+                            reset::Outcome::Replaced {
+                                allocation_change: Some(delta),
+                            } => format!(" New Beginning protected. History {delta:+} B"),
+                            _ => " New Beginning protected. Allocation unknown.".into(),
                         }
                     }
-                    Ok(reset::Outcome::Unchanged(status)) => status.into(),
                     Err(crate::Error::Busy(_)) => {
                         " Busy. Stop and check History before reset.".into()
                     }

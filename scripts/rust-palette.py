@@ -647,7 +647,10 @@ def history_reset(bay, base, env, run):
         ui.step(b'reset' + ENTER, b'Reset unconfirmed')
         assert cp('list') == before
         review()
-        ui.step(b'reset' + ENTER, b'New Beginning protected', b'origin')
+        allocation = json.loads(cp('usage'))['allocated_bytes']
+        frame = ui.step(b'reset' + ENTER, b'New Beginning protected', b'origin')
+        change = json.loads(cp('usage'))['allocated_bytes'] - allocation
+        assert f'History {change:+} B'.encode() in frame, frame
         points = json.loads(cp('list'))
         assert len(points) == 1 and points[0]['protected'] and points[0]['id'] == 'origin'
         assert (project / 'new').read_text() == 'unsaved'

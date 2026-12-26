@@ -603,8 +603,15 @@ impl<'a> Custody<'a> {
             actions::warn_space(&folder, space);
         }
         if reset {
-            bay_history::reset_with_session(ws, host, &review, &operation, &encrypted)?;
+            let result =
+                bay_history::reset_with_session(ws, host, &review, &operation, &encrypted)?;
             println!("origin");
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "{}",
+                actions::reset_result(&result)
+            );
         } else {
             let point = bay_history::save_session(
                 ws,

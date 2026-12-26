@@ -726,11 +726,27 @@ fn managed_key_rotation_preserves_old_points_and_requires_each_generation() {
             old,
         ];
         let review = f.json(&reset);
-        f.ok(&[
-            &reset[..],
-            &["--confirm", review["plan_id"].as_str().unwrap()],
-        ]
-        .concat());
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bay"));
+        command
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(reset)
+            .args(["--confirm", review["plan_id"].as_str().unwrap()]);
+        if framed {
+            command.stderr(fs::File::options().write(true).open("/dev/full").unwrap());
+        }
+        let receipt = command.output().unwrap();
+        assert!(receipt.status.success());
+        assert_eq!(receipt.stdout, b"origin\n");
+        let saved = f.json(&["checkpoint", "list"]);
+        assert_eq!(saved.as_array().unwrap().len(), 1);
+        assert_eq!(saved[0]["protected"], true);
+        if !framed {
+            let diagnostic = String::from_utf8(receipt.stderr).unwrap();
+            assert!(diagnostic.contains(saved[0]["history_id"].as_str().unwrap()));
+            assert!(diagnostic.contains("History allocation:"));
+        }
         f.ok(&["checkpoint"]);
         assert_eq!(
             f.json(&[
@@ -3869,9 +3885,19 @@ fn resetting_paired_history_requires_the_reviewed_host_and_draft() {
     assert!(report.contains("change \"hello\""));
     assert_eq!(f.ok(&["checkpoint", "list"]), history);
     let hash = preview();
-    f.ok(&["checkpoint", "reset", "--confirm", &hash]);
+    let allocated = || {
+        f.json(&["checkpoint", "usage"])["allocated_bytes"]
+            .as_u64()
+            .unwrap()
+    };
+    let before = allocated();
+    let receipt = f.ok(&["checkpoint", "reset", "--confirm", &hash]);
+    let after = allocated();
+    let change = i128::from(after) - i128::from(before);
+    assert!(receipt.contains(&format!("{before} -> {after} bytes ({change:+} bytes)")));
     f.bad(&["checkpoint", "reset", "--confirm", &hash]);
     let saved = f.json(&["checkpoint", "list"]);
+    assert!(receipt.contains(saved[0]["history_id"].as_str().unwrap()));
     assert_eq!(saved.as_array().unwrap().len(), 1);
     assert_eq!(saved[0]["coverage"], "paired");
     assert_eq!(read(&f.src.join("hello")), "host changed");

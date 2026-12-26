@@ -609,7 +609,9 @@ pub(crate) fn warn_space(path: &Path, space: bay_history::Capacity) {
     let inodes = space
         .available_inodes
         .map_or_else(|| "unknown".into(), |n| n.to_string());
-    eprintln!(
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr().lock(),
         "Low checkpoint space at {path:?}: {} bytes, {inodes} inodes available.",
         space.available_bytes
     );
@@ -618,7 +620,13 @@ pub(crate) fn warn_space(path: &Path, space: bay_history::Capacity) {
 pub(crate) fn after_save(path: &Path) {
     match bay_history::capacity(path) {
         Ok(after) if after.low() => warn_space(path, after),
-        Err(e) => eprintln!("Checkpoint saved; available storage unknown: {e}"),
+        Err(e) => {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "Checkpoint saved; available storage unknown: {e}"
+            );
+        }
         _ => (),
     }
 }
@@ -677,9 +685,9 @@ pub(crate) fn manual_save(
 
 fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
     use std::io::{self, IsTerminal, Write};
-    if options.first().is_some_and(|s| s == "--confirm") {
+    let result = if options.first().is_some_and(|s| s == "--confirm") {
         require!(options.len() == 2, "expected --confirm REVIEW_ID");
-        reset_commit(ws, cfg, &options[1])?;
+        reset_commit(ws, cfg, &options[1])?
     } else {
         let (id, lines) = reset_preview(ws, cfg)?;
         preview(options, &id)?;
@@ -695,9 +703,10 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         let mut reply = String::new();
         io::stdin().read_line(&mut reply)?;
         require!(reply.trim() == "reset", "history reset cancelled");
-        reset_commit(ws, cfg, &id)?;
-    }
+        reset_commit(ws, cfg, &id)?
+    };
     println!("Created a new protected Beginning. Workspace files unchanged.");
+    println!("{}", reset_result(&result));
     Ok(())
 }
 
@@ -752,7 +761,24 @@ pub(crate) fn reset_preview(ws: &Path, cfg: &Config) -> Result<(String, Vec<Stri
     Ok((id, lines))
 }
 
-pub(crate) fn reset_commit(ws: &Path, cfg: &Config, id: &str) -> Result<()> {
+pub(crate) fn reset_result(result: &bay_history::ResetResult) -> String {
+    let allocation = match (
+        result.allocated_before,
+        result.allocated_after,
+        result.allocation_change(),
+    ) {
+        (Some(before), Some(after), Some(change)) => {
+            format!("{before} -> {after} bytes ({change:+} bytes)")
+        }
+        _ => "unknown; check bay checkpoint usage".into(),
+    };
+    format!(
+        "History {} / origin. Restore receipts kept for extraction: {}.\nHistory allocation: {allocation}. Not filesystem free space.",
+        result.history_id, result.receipts
+    )
+}
+
+pub(crate) fn reset_commit(ws: &Path, cfg: &Config, id: &str) -> Result<bay_history::ResetResult> {
     let (source, _host) = reset_source(ws, cfg)?;
     // Re-read managed journals after interactive approval, not just on --confirm.
     let session = automatic::snapshot(ws, cfg)?;
@@ -765,8 +791,12 @@ pub(crate) fn reset_commit(ws: &Path, cfg: &Config, id: &str) -> Result<()> {
         Some(data) => automatic::seal(ws, cfg, &data)?,
         None => automatic::Capture::Files,
     };
-    bay_history::reset_with_capture(ws, source, &review, capture.view())?;
-    Ok(())
+    Ok(bay_history::reset_with_capture(
+        ws,
+        source,
+        &review,
+        capture.view(),
+    )?)
 }
 
 fn reset_summary(

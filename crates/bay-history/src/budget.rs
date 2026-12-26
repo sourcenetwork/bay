@@ -222,6 +222,18 @@ impl Store {
                 }
             }
         }
+        Ok(Storage {
+            allocated_bytes: self.allocated_bytes()?,
+            undo_only_bytes,
+            protected_and_pinned_bytes,
+            rolling_only_bytes,
+            receipts: self.state.receipts.len(),
+            cleanup_pending: self.cleanup_pending()?,
+            available_inodes,
+        })
+    }
+
+    pub(crate) fn allocated_bytes(&self) -> Result<u64> {
         let mut blocks = self.dir.symlink_metadata()?.blocks();
         for dir in [&self.dir, &self.objects, &self.manifests] {
             for entry in std::fs::read_dir(dir)? {
@@ -231,17 +243,9 @@ impl Store {
                 }
             }
         }
-        Ok(Storage {
-            allocated_bytes: blocks
-                .checked_mul(512)
-                .ok_or(Error::Invalid("allocated size overflow"))?,
-            undo_only_bytes,
-            protected_and_pinned_bytes,
-            rolling_only_bytes,
-            receipts: self.state.receipts.len(),
-            cleanup_pending: self.cleanup_pending()?,
-            available_inodes,
-        })
+        blocks
+            .checked_mul(512)
+            .ok_or(Error::Invalid("allocated size overflow"))
     }
 }
 

@@ -800,7 +800,23 @@ pub fn save_reviewed_with_session(
     )
 }
 
-pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<()> {
+/// Allocation samples cover history only, not filesystem free space.
+/// Missing measurements never turn a committed Reset into a retry.
+#[derive(Debug)]
+pub struct ResetResult {
+    pub history_id: String,
+    pub receipts: usize,
+    pub allocated_before: Option<u64>,
+    pub allocated_after: Option<u64>,
+}
+
+impl ResetResult {
+    pub fn allocation_change(&self) -> Option<i128> {
+        Some(i128::from(self.allocated_after?) - i128::from(self.allocated_before?))
+    }
+}
+
+pub fn reset(ws: &Path, host: Option<&Path>, review: &CaptureReview) -> Result<ResetResult> {
     reset_with_capture(ws, host, review, SessionCapture::Files)
 }
 
@@ -809,7 +825,7 @@ pub fn reset_with_capture(
     host: Option<&Path>,
     review: &CaptureReview,
     capture: SessionCapture<'_>,
-) -> Result<()> {
+) -> Result<ResetResult> {
     replace_history(ws, host, review, None, capture)
 }
 
@@ -819,7 +835,7 @@ pub fn reset_with_session(
     review: &CaptureReview,
     operation: &str,
     ciphertext: &[u8],
-) -> Result<()> {
+) -> Result<ResetResult> {
     replace_history(
         ws,
         host,
@@ -835,13 +851,14 @@ fn replace_history(
     review: &CaptureReview,
     operation: Option<&str>,
     capture: SessionCapture<'_>,
-) -> Result<()> {
+) -> Result<ResetResult> {
     let mut store = Store::write(ws)?;
     reset_allowed(&store, host)?;
     check(
         disk::digest(&store.state)? == review.history,
         "history changed since reset review",
     )?;
+    let allocated_before = store.allocated_bytes().ok();
     store.new_history();
     store.append_checked(
         Capture {
@@ -854,5 +871,10 @@ fn replace_history(
         None,
         Some(review),
     )?;
-    Ok(())
+    Ok(ResetResult {
+        allocated_before,
+        allocated_after: store.allocated_bytes().ok(),
+        receipts: store.state.receipts.len(),
+        history_id: store.state.history_id,
+    })
 }
