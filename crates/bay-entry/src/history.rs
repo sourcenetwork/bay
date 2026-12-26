@@ -164,6 +164,42 @@ pub(super) fn check_pi_sessions(dir: &File) -> Result<()> {
     Ok(())
 }
 
+/// Match the guest's private state directory, read/write lock and bounded
+/// record reader without creating metadata during a migration preview.
+pub(super) fn guest_terminal_bytes(ws: &File) -> Result<Option<Vec<u8>>> {
+    let Some(dir) = preview_dir(ws, "home/.bay")? else {
+        return Ok(None);
+    };
+    if dir.metadata()?.mode() & 0o722 != 0o700 {
+        return Err(Error::UnsafeFile);
+    }
+    if let Some(lock) = pin_regular(&dir, Path::new("lock"))? {
+        if lock.metadata()?.mode() & 0o600 != 0o600 {
+            return Err(Error::UnsafeFile);
+        }
+    }
+    let Some(handle) = pin_regular(&dir, Path::new("terminal.json"))? else {
+        return Ok(None);
+    };
+    const MAX: u64 = 512 * 1024;
+    let before = handle.metadata()?;
+    if before.mode() & 0o7533 != 0o400 || before.len() > MAX {
+        return Err(Error::UnsafeFile);
+    }
+    let file = reopen(&handle)?;
+    let mut data = Vec::with_capacity(before.len() as usize);
+    (&file).take(MAX + 1).read_to_end(&mut data)?;
+    let after = file.metadata()?;
+    if before.ctime() != after.ctime()
+        || before.ctime_nsec() != after.ctime_nsec()
+        || after.nlink() != 1
+        || data.len() as u64 != before.len()
+    {
+        return Err(Error::UnsafeFile);
+    }
+    Ok(Some(data))
+}
+
 pub(super) fn small(ws: &File, path: &str, limit: u64) -> Result<Option<Vec<u8>>> {
     let Some(file) = regular(ws, Path::new(path))? else {
         return Ok(None);
@@ -259,7 +295,9 @@ fn check_journal_tail(file: &File) -> Result<()> {
 struct Search<'a> {
     sessions: Sessions,
     id: &'a str,
-    cwd: &'a str,
+    // None observes a retired guest entry before reconfiguration, never
+    // authorizing a launch or an append to the old journal.
+    launch_cwd: Option<&'a str>,
     suffix: String,
     remaining: usize,
     found: Option<String>,
@@ -291,11 +329,15 @@ impl Search<'_> {
                 let file = regular(dir, name)?.ok_or(Error::Missing)?;
                 guest.push(name);
                 let path = guest.to_str().ok_or(Error::UnsafeFile)?;
-                if transcript_id(self.sessions, path) != Some(self.id) {
-                    return Err(Error::UnsafeFile);
-                }
-                if read_header(file, self.id, Some(self.sessions))? != self.cwd {
-                    return Err(Error::Header);
+                if let Some(cwd) = self.launch_cwd {
+                    if transcript_id(self.sessions, path) != Some(self.id) {
+                        return Err(Error::UnsafeFile);
+                    }
+                    if read_header(file, self.id, Some(self.sessions))? != cwd {
+                        return Err(Error::Header);
+                    }
+                } else {
+                    super::check_cwd(&read_header(file, self.id, None)?)?;
                 }
                 self.found = Some(path.to_owned());
                 guest.pop();
@@ -313,12 +355,24 @@ impl Search<'_> {
 }
 
 pub(super) fn find(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<Option<String>> {
-    search(ws, sessions, id, cwd, MAX_ENTRIES)
+    search(ws, sessions, id, Some(cwd), MAX_ENTRIES)
+}
+
+pub(super) fn observe_guest(ws: &Path, mode: &str, id: &str) -> Result<()> {
+    let sessions = match mode {
+        "omp" => Sessions::Omp,
+        "pi" => Sessions::Pi,
+        _ => return Err(Error::Record),
+    };
+    if !valid_id(id) {
+        return Err(Error::Record);
+    }
+    search(&workspace(ws)?, sessions, id, None, MAX_ENTRIES).map(drop)
 }
 
 pub(super) fn require_unused(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<()> {
     // Keep the resulting history discoverable after adding one journal.
-    if search(ws, sessions, id, cwd, MAX_ENTRIES - 1)?.is_some() {
+    if search(ws, sessions, id, Some(cwd), MAX_ENTRIES - 1)?.is_some() {
         return Err(Error::Collision);
     }
     Ok(())
@@ -328,7 +382,7 @@ fn search(
     ws: &File,
     sessions: Sessions,
     id: &str,
-    cwd: &str,
+    launch_cwd: Option<&str>,
     remaining: usize,
 ) -> Result<Option<String>> {
     let Some(root) = below(ws, Path::new(sessions.root()), DIRECTORY)? else {
@@ -337,7 +391,7 @@ fn search(
     let mut search = Search {
         sessions,
         id,
-        cwd,
+        launch_cwd,
         suffix: format!("{id}.jsonl"),
         remaining,
         found: None,

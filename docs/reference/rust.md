@@ -1871,7 +1871,11 @@ Files you put in the project or private home remain ordinary mutable data. Bay n
 
 `history.policy` shows effective triggers and retention. `history.retention` includes the byte budget and a fingerprint of the actual rolling order. A budget change or a pin and release that changes eviction order invalidates an earlier migration preview even when the project bytes and displayed timeline are unchanged.
 
-**Keep manual startup.** A Draft with `entry.kind = "none"` can move between Process, Container and gVisor or replace its OCI image without changing that preference. Check `transition.entry` for the retained working directory and `transition.previous_access` for the network and exchange permissions being turned off. After the switch, `bay open` brings up the runtime without opening a terminal or agent. Use `bay shell` when ready. A move involving a VM still needs the default shell. Switch custom commands and harnesses to the default shell before migration, then verify the new toolchain before re-enabling them.
+**Keep manual startup.** A Draft with `entry.kind = "none"` can move between Process, Container, gVisor and microVM without selecting an agent. Check `transition.entry` for the working directory, `transition.previous_access` for permissions being turned off and `transition.open_command` for the configured commands before and after the move. An empty array means `bay open` starts the runtime without a terminal; use `bay shell` when ready. In a microVM, manual Open instead enters `/bin/sh -i` or reattaches. No live shell crosses the boundary.
+
+Migration needs an existing project working directory without symlinks. A returning microVM can remember a different directory from its last terminal. If `transition.guest_resume_directory` is set, check that path too. A missing remembered directory blocks the move: restore it or review a different entry directory first. Keep the private home’s `.bay` directory owner-writable and inaccessible to other writers, even before the first manual guest terminal. Full VM requires the default shell at project root. Switch custom commands and harnesses to the default shell before migration and verify the destination toolchain before re-enabling them.
+
+A previously selected guest OMP or Pi conversation can still affect a switch to manual entry: the guest reads its old selection before changing it. Resolve ambiguous copies or a damaged header first. The check does not require a launchable transcript, replay messages or select a new conversation.
 
 Use `bay remap --id demo /new/shortcut -n` then repeat with `--confirm PLAN_ID` to change where bare `bay` finds that Draft. This changes neither its data nor its Apply destination. The target directory must already exist. Live originals cannot be rebound this way.
 
@@ -1931,7 +1935,7 @@ image=$(bay image add .build/rust-guest-image/shell.tar)
 bay migrate --id demo --barrier microvm --image "$image" --key "$lab/key" --out "$lab/before-vm.bay" -n
 ```
 
-Repeat with `--confirm PLAN_ID` to test the image and switch. Bay boots a disposable guest, copies both trees, shuts down, boots again and verifies the returned files before committing. Allow room for the encrypted backup, working disk and cold staging. This mode requires the default shell at project root, offline networking, keep on detach, no timer, handoff checkpoint or network grants. Approve [host-mediated notes](#exchange-a-note) separately after migration. The guest gets one CPU, 768 MiB and a 2 GiB disk. Only `/work/repo` and `/home/dev` return. Don't put durable data elsewhere.
+Repeat with `--confirm PLAN_ID` to test the image and switch. Bay boots a disposable guest, copies both trees, shuts down, boots again and verifies the returned files before committing. Allow room for the encrypted backup, working disk and cold staging. Migrate with the default shell or manual entry, offline networking, keep on detach, no timer, handoff checkpoint or network grants. Approve [host-mediated notes](#exchange-a-note) separately after migration. The guest gets one CPU, 768 MiB and a 2 GiB disk. Only `/work/repo` and `/home/dev` return. Don't put durable data elsewhere.
 
 ```sh
 bay open demo             # F6 detaches; reopen to return to the same shell

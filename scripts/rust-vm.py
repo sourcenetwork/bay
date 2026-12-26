@@ -39,7 +39,7 @@ def stopped(lab, dest, project):
     return p
 
 
-def terminal(lab, project, resume=False, agent=None):
+def terminal(lab, project, resume=False, agent=None, change_dir=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 115, 0, 0))
     p = subprocess.Popen([lab.bin, 'open', project], cwd=lab.root, env=lab.env,
@@ -76,6 +76,9 @@ def terminal(lab, project, resume=False, agent=None):
         else:
             os.write(master, b'echo checked > from-terminal; session_value=$((7*11)); echo result=$session_value\r')
             wait_for(b'result=77')
+        if change_dir:
+            os.write(master, b'mkdir deeper && cd deeper && echo destination=$PWD\r')
+            wait_for(b'destination=/work/repo/nested/deeper')
         os.write(master, b'\x1b[17~')
         wait_for(b'detached')
         code = p.wait(timeout=10)
@@ -162,6 +165,83 @@ review="each"
     for actor, original in configs.items():
         refresh(actor, original)
     lab.note('cross-barrier-note', bridge=bool(bridge), sender=vm, receiver=peer)
+
+
+def manual_migration(lab, key, image):
+    src = lab.root / 'manual-source'
+    (src / 'nested').mkdir(parents=True)
+    (lab.stores['s'] / 'defaults.toml').write_text('[entry]\nkind="none"\ncwd="project:/nested"\n')
+    ident = lab.bay('enroll', lab.prefix + '-draft', '--from', src, '--quiesced',
+                    '--network', 'off', '--yes').stdout.strip()
+    ws = lab.stores['s'] / 'workspaces' / ident
+    nested = ws / 'project/nested'
+    options = ['migrate', '--id', ident, '--key', key, '--barrier']
+
+    def refused(args, reason):
+        result = lab.bay(*args, expect=False)
+        require(result.returncode > 0 and reason in result.stderr, result.stderr)
+
+    refused([*options, 'fullvm', '--image', image, '--out', lab.root / 'full.bay', '-n'],
+            'Full VM requires the default shell')
+    guest_shell = ['/bin/sh', '-i']
+    for target in ('microvm', 'process'):
+        lab.admit()
+        out = lab.root / f'{target}.bay'
+        move = [*options, target, '--out', out]
+        if target == 'microvm':
+            move.extend(['--image', image])
+            nested.rmdir()
+            refused([*move, '-n'], 'working directory must be an existing directory')
+            nested.symlink_to('.')
+            refused([*move, '-n'], 'working directory must be an existing directory')
+            nested.unlink()
+            nested.mkdir()
+            state = ws / 'home/.bay'
+            state.mkdir(exist_ok=True)
+            state.chmod(0o775)
+            refused([*move, '-n'], 'unsafe or oversized entry metadata')
+            state.chmod(0o700)
+        review = json.loads(lab.bay(*move, '-n').stdout)
+        details = review['transition']
+        require(details['entry']['kind'] == 'none' and details['entry']['cwd'] == 'project:/nested'
+                and details['open_command'] == dict(before=[] if target == 'microvm' else guest_shell,
+                                                    after=guest_shell if target == 'microvm' else []),
+                'manual entry changed or projected the wrong terminal')
+        confirm = [*move, '--confirm', review['plan_id']]
+        if target == 'process':
+            refused(confirm, 'startup files held at source')
+        startup = details['startup_review']
+        if startup:
+            confirm.extend(['--approve-startup', startup['review_id']])
+        require(not out.exists(), 'unapproved backup')
+        receipt = json.loads(lab.bay(*confirm).stdout)
+        require(receipt['open_command'] == details['open_command'] and out.is_file(),
+                'missing opening receipt or backup')
+        if target == 'microvm':
+            lab.admit()
+            terminal(lab, ident)
+            terminal(lab, ident, resume=True, change_dir=True)
+            lab.admit()
+            lab.stop(ident)
+    again = [*options, 'microvm', '--image', image, '--out', lab.root / 'again.bay', '-n']
+    preview = json.loads(lab.bay(*again).stdout)['transition']
+    require(preview['guest_resume_directory'] == '/work/repo/nested/deeper', 'wrong saved cwd')
+    (nested / 'deeper').rmdir()
+    refused(again, 'saved guest directory unavailable')
+    require((nested / 'from-terminal').read_text() == 'checked\n'
+            and not (src / 'nested/from-terminal').exists(), 'wrong guest working directory or host write')
+    master, slave = pty.openpty()
+    try:
+        reopened = subprocess.run([lab.bin, 'open', ident], cwd=lab.root, env=lab.env,
+                                  stdin=slave, stdout=slave, stderr=slave, timeout=10)
+        require(reopened.returncode == 0 and select.select([master], [], [], 2)[0]
+                and b'no entry configured' in os.read(master, 4096), 'return started a command')
+    finally:
+        os.close(master)
+        os.close(slave)
+        lab.stop(ident)
+    lab.bay('checkpoint', 'verify', '--all', '--id', ident)
+    lab.note('manual-migration', project=ident)
 
 
 def migration(lab, key, image, guest='microvm'):
@@ -712,6 +792,9 @@ def exercise(lab, scenario, legacy):
         native_entry(lab, alpha, image, scenario)
         draft_entry(lab, key, image, scenario)
         return
+    if scenario == 'manual-migration':
+        manual_migration(lab, key, image)
+        return
     if scenario == 'migration':
         migration(lab, key, image)
         return
@@ -871,7 +954,7 @@ def cleanup(lab):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
-    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'upgrade', 'historical',
+    parser.add_argument('--case', choices=['all', 'backup', 'migration', 'manual-migration', 'upgrade', 'historical',
                                            'omp', 'pi', 'draft-omp', 'draft-pi', 'qemu', 'routes', 'group'],
                         default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')

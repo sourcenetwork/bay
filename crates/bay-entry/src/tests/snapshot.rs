@@ -64,14 +64,107 @@ fn recorded_reason_follows_the_last_branch_without_echoing_untrusted_fields() ->
 }
 
 #[test]
+fn guest_terminal_requires_safe_storage_even_without_a_record() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let state = ws.join("home/.bay");
+    let preview = || guest_resume_directory(ws, "none", CWD);
+    fs::create_dir_all(&state)?;
+    for mode in [0o775, 0o555] {
+        fs::set_permissions(&state, fs::Permissions::from_mode(mode))?;
+        assert!(matches!(preview(), Err(Error::UnsafeFile)));
+        assert_eq!(fs::read_dir(&state)?.count(), 0);
+    }
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+    let lock = state.join("lock");
+    fs::write(&lock, "")?;
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o400))?;
+    assert!(matches!(preview(), Err(Error::UnsafeFile)));
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))?;
+    assert_eq!(preview()?, None);
+    let path = state.join("terminal.json");
+    fs::write(&path, b"{}")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o660))?;
+    assert!(matches!(preview(), Err(Error::UnsafeFile)));
+    Ok(())
+}
+
+fn guest_record(ws: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let state = ws.join("home/.bay");
+    fs::create_dir_all(&state)?;
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700))?;
+    let path = state.join("terminal.json");
+    fs::write(&path, "")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    Ok(path)
+}
+
+#[test]
+fn changing_to_manual_observes_but_never_launches_retired_guest_journals() -> Result<()> {
+    for (kind, sessions) in [("omp", BUCKET), ("pi", PI)] {
+        let dir = tempdir()?;
+        let ws = dir.path();
+        let terminal = guest_record(ws)?;
+        let record = json!({"Config":{"mode":kind,"cwd":CWD,"argv":[kind]},
+            "LastCwd":CWD,"ID":OTHER,"Verified":true,"IdleStopped":false});
+        fs::write(&terminal, record.to_string())?;
+        let preview = || guest_resume_directory(ws, "none", "/work/repo");
+        assert_eq!(preview()?, None);
+        let path = journal(ws, sessions, message(json!("guest")))?;
+        let copy = path.with_file_name(format!("duplicate_{OTHER}.jsonl"));
+        fs::copy(&path, &copy)?;
+        assert!(matches!(preview(), Err(Error::Ambiguous)));
+        fs::remove_file(copy)?;
+        fs::write(
+            &path,
+            format!(
+                "{}\nuncommitted",
+                json!({"type":"session","version":4,"id":OTHER,"cwd":CWD})
+            ),
+        )?;
+        assert_eq!(preview()?, None);
+        fs::write(path, "malformed\n")?;
+        assert!(matches!(preview(), Err(Error::Header)));
+    }
+    Ok(())
+}
+
+#[test]
+fn guest_directory_depends_on_the_exact_portable_entry() -> Result<()> {
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let resume = || guest_resume_directory(ws, "none", CWD);
+    assert_eq!(resume()?, None);
+    let path = guest_record(ws)?;
+    let mut record = json!({"Config":{"mode":"none","cwd":CWD,"argv":null},
+        "LastCwd":"/work/repo/other","ID":"","Verified":false,"IdleStopped":false});
+    fs::write(&path, record.to_string())?;
+    assert_eq!(resume()?.as_deref(), Some("/work/repo/other"));
+    assert_eq!(guest_resume_directory(ws, "shell", CWD)?, None);
+    assert_eq!(guest_resume_directory(ws, "none", "/work/repo")?, None);
+    record["LastCwd"] = json!("/work/repo/../home");
+    fs::write(&path, record.to_string())?;
+    assert!(resume().is_err());
+    record["Config"]["mode"] = json!("shell");
+    record["Config"]["argv"] = json!(["custom"]);
+    fs::write(&path, record.to_string())?;
+    assert_eq!(guest_resume_directory(ws, "shell", CWD)?, None);
+    fs::remove_file(&path)?;
+    symlink("/dev/null", path)?;
+    assert!(resume().is_err());
+    Ok(())
+}
+
+#[test]
 fn cold_guest_snapshot_requires_exact_verified_selection() -> Result<()> {
     for (kind, sessions) in [("omp", BUCKET), ("pi", PI)] {
         let dir = tempdir()?;
         let ws = dir.path();
-        let terminal = ws.join("home/.bay/terminal.json");
-        fs::create_dir_all(terminal.parent().unwrap())?;
         let selected = || guest_selected(ws, kind, CWD);
         assert!(selected()?.is_none());
+        let terminal = guest_record(ws)?;
         let mut record = json!({"Config":{"mode":kind, "cwd":CWD, "argv":[kind]},
             "LastCwd":CWD, "ID":OTHER, "Verified":true, "IdleStopped":false});
         fs::write(&terminal, record.to_string())?;

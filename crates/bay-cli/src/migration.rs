@@ -317,12 +317,23 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         !prefs.contains_key("peers"),
         "remove peer channels and approve the change before migration"
     );
-    let local = |provider: &str| matches!(provider, "process" | "container" | "gvisor");
-    let manual = cfg.entry.kind == "none" && local(&cfg.barrier.kind) && local(&opt.barrier);
+    let manual = cfg.entry.kind == "none" && opt.barrier != "fullvm";
     require!(
         cfg.entry.argv.is_empty() && (cfg.entry.kind == "shell" || manual),
-        "select the default shell before switching toolchains; manual entry is portable only between Process, Container and gVisor"
+        "select the default shell before switching toolchains; Full VM requires the default shell at project root"
     );
+    let cwd = cfg.entry.path()?;
+    bay_sandbox::check_draft_cwd(ws, &cwd)?;
+    let resume = if opt.barrier == "microvm" && (manual || cwd != "/work/repo") {
+        bay_entry::guest_resume_directory(ws, &cfg.entry.kind, &cwd)?
+    } else {
+        None
+    };
+    if let Some(saved) = &resume {
+        bay_sandbox::check_draft_cwd(ws, saved).map_err(|_| {
+            Error::Refused("saved guest directory unavailable; restore it or review a different entry directory before migration".into())
+        })?;
+    }
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     bay_history::verify_all(ws)?;
     let mut updated = cfg.clone();
@@ -364,6 +375,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
         "entry":updated.entry,
+        "guest_resume_directory":resume,
+        "open_command":{"before":cfg.entry.projected_command(&cfg.barrier)?,
+                        "after":updated.entry.projected_command(&updated.barrier)?},
         "previous_access":{"network":cfg.network.mode,"exchange":cfg.workspace.exchange},
         "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,
         "strategy":if updated.barrier.private_kernel() {"private-volume-import"} else if cfg.barrier.private_kernel() {"verified-cold-volume"} else {"local-remap"},

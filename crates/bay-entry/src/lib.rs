@@ -268,29 +268,70 @@ pub fn preview(ws: &Path, kind: &str, cwd: &str) -> Result<Conversation> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuestConfig {
+    mode: String,
+    #[serde(default)]
+    cwd: String,
+    argv: Option<Vec<String>>,
+    #[serde(default)]
+    conversation: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct GuestTerminal {
+    config: GuestConfig,
+    last_cwd: String,
+    #[serde(rename = "ID")]
+    id: String,
+    verified: bool,
+    idle_stopped: bool,
+}
+
+fn guest_terminal(ws: &Path) -> Result<Option<GuestTerminal>> {
+    let root = history::workspace(ws)?;
+    history::guest_terminal_bytes(&root)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| Error::Record))
+        .transpose()
+}
+
+/// A portable guest retains its last directory only when reconfiguring
+/// with the same entry. Return that override, never a host filesystem path.
+pub fn guest_resume_directory(ws: &Path, kind: &str, cwd: &str) -> Result<Option<String>> {
+    validate(kind, &[], cwd)?;
+    if !matches!(kind, "none" | "shell") {
+        return Err(Error::Arguments);
+    }
+    let Some(t) = guest_terminal(ws)? else {
+        return Ok(None);
+    };
+    if !t.id.is_empty() {
+        // The paired guest observes its old selection even when the next
+        // configuration would immediately retire it.
+        history::observe_guest(ws, &t.config.mode, &t.id)?;
+    }
+    if t.config.mode != kind
+        || t.config.cwd != cwd
+        || t.config.argv.is_some_and(|v| !v.is_empty())
+        || !t.config.conversation.is_empty()
+        || t.last_cwd.is_empty()
+        || t.last_cwd == cwd
+    {
+        return Ok(None);
+    }
+    check_cwd(&t.last_cwd)?;
+    Ok(Some(t.last_cwd))
+}
+
 /// Read the portable guest's selection only after cold home installation.
 /// Treat the ID as a hint: snapshot capture still verifies the exact journal.
 pub fn guest_selected(ws: &Path, kind: &str, cwd: &str) -> Result<Option<String>> {
-    #[derive(serde::Deserialize)]
-    struct Entry {
-        mode: String,
-        cwd: String,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "PascalCase")]
-    struct Terminal {
-        config: Entry,
-        #[serde(rename = "ID")]
-        id: String,
-        verified: bool,
-        idle_stopped: bool,
-    }
     check_cwd(cwd)?;
-    let root = history::workspace(ws)?;
-    let Some(bytes) = history::small(&root, "home/.bay/terminal.json", 512 * 1024)? else {
+    let Some(t) = guest_terminal(ws)? else {
         return Ok(None);
     };
-    let t: Terminal = serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
     if !matches!(kind, "omp" | "pi") || t.config.mode != kind || t.config.cwd != cwd {
         return Err(Error::Record);
     }
