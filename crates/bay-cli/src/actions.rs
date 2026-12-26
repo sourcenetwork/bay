@@ -677,6 +677,38 @@ pub(crate) fn manual_save(
 
 fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
     use std::io::{self, IsTerminal, Write};
+    if options.first().is_some_and(|s| s == "--confirm") {
+        require!(options.len() == 2, "expected --confirm REVIEW_ID");
+        reset_commit(ws, cfg, &options[1])?;
+    } else {
+        let (id, lines) = reset_preview(ws, cfg)?;
+        preview(options, &id)?;
+        for line in lines {
+            println!("{line}");
+        }
+        println!("Review ID: {id}");
+        if !options.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Ok(());
+        }
+        print!("Type reset to replace this history [Cancel]: ");
+        io::stdout().flush()?;
+        let mut reply = String::new();
+        io::stdin().read_line(&mut reply)?;
+        require!(reply.trim() == "reset", "history reset cancelled");
+        reset_commit(ws, cfg, &id)?;
+    }
+    println!("Created a new protected Beginning. Workspace files unchanged.");
+    Ok(())
+}
+
+fn reset_source<'a>(
+    ws: &Path,
+    cfg: &'a Config,
+) -> Result<(Option<&'a Path>, Option<std::fs::File>)> {
+    require!(
+        !workspace::present(&ws.join("updating"))?,
+        "settings update interrupted; review bay config recover -n before reset"
+    );
     let source = cfg
         .workspace
         .source
@@ -689,48 +721,51 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
     if let Some(host) = source {
         bay_reconcile::check_pair(ws, host)?;
     }
-    let _host = source.map(store::lock_directory).transpose()?;
-    // A destructive reset must never replace the last good conversation with
-    // an incomplete save. Bind the exact candidate bytes before confirmation.
+    Ok((source, source.map(store::lock_directory).transpose()?))
+}
+
+fn reset_id(
+    cfg: &Config,
+    source: Option<&Path>,
+    review: &bay_history::CaptureReview,
+    session: Option<&[u8]>,
+) -> Result<String> {
+    use sha2::Digest;
+    let digest = session.map(|data| <[u8; 32]>::from(sha2::Sha256::digest(data)));
+    review_id(cfg, "reset", (review, source, digest))
+}
+
+pub(crate) fn reset_preview(ws: &Path, cfg: &Config) -> Result<(String, Vec<String>)> {
+    let (source, _host) = reset_source(ws, cfg)?;
     let session = automatic::snapshot(ws, cfg)?;
-    let digest = session.as_deref().map(|data| {
-        use sha2::Digest;
-        <[u8; 32]>::from(sha2::Sha256::digest(data))
-    });
-    let hash =
-        |review: &bay_history::CaptureReview| review_id(cfg, "reset", (review, source, digest));
-    let review = if options.first().is_some_and(|s| s == "--confirm") {
-        let review = bay_history::review_reset(ws, source)?;
-        preview(options, &hash(&review)?)?;
-        review
+    let impact = bay_history::reset_impact(ws, source)?;
+    let id = reset_id(cfg, source, &impact.review, session.as_deref())?;
+    let mut lines = reset_summary(ws, cfg, source, &impact);
+    if let Some(data) = session {
+        lines.push(format!(
+            "New Beginning includes an encrypted conversation ({} bytes before encryption).",
+            data.len()
+        ));
     } else {
-        let impact = bay_history::reset_impact(ws, source)?;
-        let id = hash(&impact.review)?;
-        preview(options, &id)?;
-        reset_summary(ws, cfg, source, &impact);
-        if let Some(data) = &session {
-            println!(
-                "New Beginning includes an encrypted conversation ({} bytes before encryption).",
-                data.len()
-            );
-        }
-        println!("Review ID: {id}");
-        if !options.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-            return Ok(());
-        }
-        print!("Type reset to replace this history [Cancel]: ");
-        io::stdout().flush()?;
-        let mut reply = String::new();
-        io::stdin().read_line(&mut reply)?;
-        require!(reply.trim() == "reset", "history reset cancelled");
-        impact.review
-    };
+        lines.push("New Beginning: files only. No conversation backup.".into());
+    }
+    Ok((id, lines))
+}
+
+pub(crate) fn reset_commit(ws: &Path, cfg: &Config, id: &str) -> Result<()> {
+    let (source, _host) = reset_source(ws, cfg)?;
+    // Re-read managed journals after interactive approval, not just on --confirm.
+    let session = automatic::snapshot(ws, cfg)?;
+    let review = bay_history::review_reset(ws, source)?;
+    require!(
+        reset_id(cfg, source, &review, session.as_deref())? == id,
+        "invalid or stale review; run --dry-run first"
+    );
     let capture = match session {
         Some(data) => automatic::seal(ws, cfg, &data)?,
         None => automatic::Capture::Files,
     };
     bay_history::reset_with_capture(ws, source, &review, capture.view())?;
-    println!("Created a new protected Beginning. Workspace files unchanged.");
     Ok(())
 }
 
@@ -739,32 +774,32 @@ fn reset_summary(
     cfg: &Config,
     source: Option<&Path>,
     impact: &bay_history::ResetImpact,
-) {
+) -> Vec<String> {
     let root = cfg
         .workspace
         .original()
         .map_or_else(|| ws.join("project"), Path::to_path_buf);
-    println!(
-        "{} · {:?} ({}) · {root:?}",
-        cfg.workspace.label(),
-        cfg.name,
-        cfg.id
-    );
-    println!(
-        "Replace all {} retained checkpoints with a new Beginning from current files. Stop host writers before confirming.",
-        impact.points.len()
-    );
+    let mut lines = vec![
+        format!(
+            "{} / {:?} ({}) / {root:?}",
+            cfg.workspace.label(),
+            cfg.name,
+            cfg.id
+        ),
+        format!(
+            "Replace all {} retained checkpoints with a new Beginning from current files. Stop host writers before confirming.",
+            impact.points.len()
+        ),
+    ];
     if let Some(host) = source {
         let state = if impact.host_matches == Some(true) {
             "match"
         } else {
             "differ"
         };
-        println!(
-            "Includes a separate host capture of {host:?}. Project files {state} (excluding Git metadata). No Apply or Absorb."
-        );
+        lines.push(format!("Includes a separate host capture of {host:?}. Project files {state} (excluding Git metadata). No Apply or Absorb."));
     }
-    println!("Retiring history {}:", impact.points[0].history_id);
+    lines.push(format!("Retiring history {}:", impact.points[0].history_id));
     for p in &impact.points {
         let protection = if p.protected { " protected" } else { "" };
         let session = if p.session {
@@ -772,7 +807,7 @@ fn reset_summary(
         } else {
             ""
         };
-        println!(
+        lines.push(format!(
             "  #{} {} {} {}{session}{protection} {:?} ({} logical bytes)",
             p.sequence,
             p.id,
@@ -780,13 +815,13 @@ fn reset_summary(
             p.coverage,
             p.label.as_deref().unwrap_or(""),
             p.logical_bytes
-        );
+        ));
     }
     if let Some(point) = impact.points.iter().find(|p| p.tree_sha256.is_some()) {
-        println!(
+        lines.push(format!(
             "Workspace changes since {} (included in new Beginning):",
             point.id
-        );
+        ));
     }
     for (kind, paths) in [
         ("add", &impact.changes.added),
@@ -794,16 +829,18 @@ fn reset_summary(
         ("change", &impact.changes.modified),
     ] {
         for path in paths {
-            println!("  {kind} {path:?}");
+            lines.push(format!("  {kind} {path:?}"));
         }
     }
-    println!(
+    lines.push(format!(
         "Retiring {} encoded bytes before new data; actual space freed may differ. Keeping {} restore receipts for extraction only, not in-place Undo.",
         impact.retiring_bytes, impact.receipts
-    );
-    println!(
+    ));
+    lines.push(
         "Independent backup not verified. Cancel and use bay export first to keep this history."
+            .into(),
     );
+    lines
 }
 
 pub(crate) fn budget_review(

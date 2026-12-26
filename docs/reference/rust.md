@@ -645,6 +645,8 @@ One rolling checkpoint records both trees and the comparison baseline's generati
 
 Use `bay export` first to keep a backup. `bay checkpoint reset` in a terminal asks you to type `reset`; Enter cancels. Without a terminal it only previews. `bay checkpoint reset --confirm REVIEW_ID` executes the reviewed replacement. Bay protects current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval.
 
+**Reset from History.** In `bay -i`, stop the Bay and press **h → Z**. This covers **all** checkpoints, not just the highlighted point or visible filter. For an original folder, confirm external writers have stopped before reading it. Page through the retiring timeline, current changes, receipt limitations and replacement conversation coverage. **Y** on the last page opens a separate prompt. Only typing `reset` and pressing Enter replaces history. Esc cancels. If another terminal saved work or edited a reviewed file, reopen the review. After an interrupted response, reload History and verify the protected Beginning before taking further action.
+
 **Keep a conversation through reset.** Check `bay entry status`, then review the retiring checkpoints and selected conversation. The encrypted variant always requires a separate confirmation.
 
 ```sh

@@ -177,14 +177,17 @@ pub(in crate::dashboard) fn prompt(
     effect: &str,
     field: &str,
 ) -> Result<Option<String>> {
-    let (width, height) = terminal::size()?;
+    let heading = format!("BAY / {title}\n{effect}\n{field}. Enter previews / Esc cancels");
+    input(terminal::size()?, &heading)
+}
+
+pub(super) fn input((width, height): (u16, u16), heading: &str) -> Result<Option<String>> {
     require!(
         width >= 60 && height >= 6,
         "Enlarge terminal for text entry"
     );
     let mut lines = Vec::new();
-    let heading = format!("BAY / {title}\n{effect}\n{field}. Enter previews / Esc cancels");
-    super::super::details::wrap(&mut lines, &heading, usize::from(width - 3));
+    super::super::details::wrap(&mut lines, heading, usize::from(width - 3));
     require!(
         lines.len() + 2 <= usize::from(height),
         "Enlarge terminal for text entry"

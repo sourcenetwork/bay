@@ -2,6 +2,7 @@ pub(super) mod apply;
 mod budget;
 mod conversation;
 mod recovery;
+mod reset;
 mod save;
 pub(super) use recovery::prompt;
 
@@ -283,6 +284,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
              c   Review a save and choose what to include.\n\
              C   Save with a label.\n\
              L   Change the byte budget. Review any losses first.\n\
+             Z   Reset all history to current files. Retires protection too.\n\
              v   Verify saved contents.\n",
         );
         if point.session {
@@ -802,6 +804,24 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             _ => message.clear(),
         }
         match key.code {
+            KeyCode::Char('Z') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                message = match reset::review(root, row, &ws) {
+                    Ok(reset::Outcome::Replaced) => {
+                        points = load()?;
+                        filtered = Filter::All;
+                        at = 0;
+                        " New Beginning protected. Files unchanged.".into()
+                    }
+                    Ok(reset::Outcome::Unchanged(status)) => status.into(),
+                    Err(crate::Error::Busy(_)) => {
+                        " Busy. Stop and check History before reset.".into()
+                    }
+                    Err(crate::Error::History(bay_history::Error::Invalid(
+                        "unpin all pinned checkpoints before reset",
+                    ))) => " Reset blocked by pins. Use I to inspect.".into(),
+                    Err(_) => " Reset unconfirmed. Reload; check checkpoint reset -n.".into(),
+                };
+            }
             KeyCode::Char('L') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match budget::review(root, row, &ws) {
                     Ok(Some(status)) => {

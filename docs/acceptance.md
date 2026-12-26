@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Start new history (Partial).** Debug `265cdd52fe23a1bde9a3600a292a42757ffaeef42adb755154895e57659e85d0`: five history, three Draft, palette PTY, Clippy and Dylint passed. At 60×12 the console matched the CLI digest, rejected early confirmation, bracketed paste, interrupted settings and changed contents. A refusal retained the selected filtered row. Separate PTYs exercised Live, paired Draft, absent host approval, focus loss, pins and wrong-case confirmation. Editing a synthetic Pi journal during either terminal prompt invalidated approval. Fresh encrypted Beginning verified. No real inference.
+
 **W5 · Detailed rolling review (Partial).** Debug `b5daf12cf23f8179091ad70430de3f6ef31b6379003b1606c90baf3ce12371eb`: three session and four Draft controls, the palette PTY, Clippy and Dylint passed. Explicit reviews showed escaped labels without introducing a second `Review ID:`. A separate host-only and paired exercise preserved the entire list on adoption. Compact explanation omitted both private labels. Detailed and compact serialized impacts matched.
 
 **W3 · Saved account inventory (Partial).** Debug `34f25e7ac8bac876755f8a6a2690a30894632ea1227fde03bc16010fa9928af2`: one binding, three broker and four Draft checks plus Clippy and Dylint passed. Two Bays retained different counts after removing the binding. Corrupt or missing policy bodies with outstanding heads produced partial results and nonzero exit. A disposable Git exercise distinguished push and fetch after removing both inputs and returned no matches after withdrawal. No provider calls or real credentials.

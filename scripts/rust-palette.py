@@ -601,6 +601,77 @@ def narrow_recovery(bay, base, env, run):
             ui.abort()
 
 
+def history_reset(bay, base, env, run):
+    ident = run('enroll', 'reset-review', '--empty', '--yes')
+    project = Path(env['BAY_HOME']) / 'workspaces' / ident.decode() / 'project'
+
+    def cp(*args):
+        return run('checkpoint', *args, '--id', ident)
+
+    saved = cp('--label', 'retiring')
+    before = cp('list')
+    ui = Console(bay, base, env, '--id', ident)
+
+    def review():
+        digest = cp('reset', '-n').rsplit(b'Review ID: ', 1)[1]
+        pages = [ui.step(b'Z', b'BAY / Reset review', b'Space next page')]
+        while b'Space next page' in pages[-1]:
+            pages.append(ui.step(b' ', b'BAY / Reset review', b'any other key cancels'))
+        assert b'Y confirm reset review' in pages[-1]
+        text = b''.join(word for frame in pages
+                        for line in frame.replace(b'\r', b'').splitlines()[2:-1]
+                        for word in line.split())
+        assert saved in text and digest in text and b'Independentbackupnotverified' in text, pages
+        ui.step(b'Y', b'Type reset and Enter')
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        ui.step(b'h', b'BAY / History', saved)
+        ui.step(b'Z', b'Space next page')
+        ui.step(b'Y', b'Cancelled')
+        review()
+        ui.step(b'reset' + ESC, b'Cancelled')
+        review()
+        ui.step(ESC + b'[200~reset' + ESC + b'[201~', b'Cancelled')
+        review()
+        updating = project.parent / 'updating'
+        updating.write_text('interrupted')
+        try:
+            ui.step(b'reset' + ENTER, b'Reset unconfirmed')
+            ui.step(b'Z', b'Reset unconfirmed')
+        finally:
+            updating.unlink()
+        assert cp('list') == before
+        review()
+        (project / 'new').write_text('unsaved')
+        ui.step(b'reset' + ENTER, b'Reset unconfirmed')
+        assert cp('list') == before
+        review()
+        ui.step(b'reset' + ENTER, b'New Beginning protected', b'origin')
+        points = json.loads(cp('list'))
+        assert len(points) == 1 and points[0]['protected'] and points[0]['id'] == 'origin'
+        assert (project / 'new').read_text() == 'unsaved'
+        cp('verify', 'origin')
+    finally:
+        ui.abort()
+
+
+    source = base / 'no-exchange'
+    source.mkdir()
+    ident = run('enroll', 'no-exchange', '--from', source, '--quiesced', '--yes')
+    saved = cp('--label', 'older')
+    cp('--label', 'newer')
+    ui = Console(bay, base, env, '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'1/3')
+        ui.step(b'm', b'1/2')
+        ui.step(b'j', b'2/2', saved)
+        ui.step(b'Z', b'Reset blocked', b'2/2', saved)
+    finally:
+        ui.abort()
+
+
 def history_budget(bay, base, env, run):
     ident = run('enroll', 'budget-review', '--empty', '--yes')
 
@@ -1190,6 +1261,7 @@ def exercise(bay, base):
     channel_review(bay, base, env, run, ids)
     group_review(bay, base, env, run, ids)
     history_budget(bay, base, env, run)
+    history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
