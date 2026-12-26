@@ -46,51 +46,30 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     let crate::actions::PinReview {
         plan_id: hash,
         expire: expired,
-        expiring_sessions,
+        expiring_details,
+        ..
     } = {
         let _guard = crate::runtime::offline(ws)?;
         let cfg = current(root, row)?;
         crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned, Some(point))?
     };
-    let (verb, effect) = if point.pinned {
-        (
-            "unpin",
-            "Remove this pin. Only protected points remain exempt without a pin.",
-        )
-    } else {
-        (
-            "pin",
-            "Keep this checkpoint outside rolling retention. It still uses disk space.",
-        )
+    let (verb, effect) = match (point.pinned, point.protected) {
+        (true, true) => ("unpin", "Remove the pin. This point stays protected."),
+        (true, false) => ("unpin", "Return this point to rolling retention."),
+        (false, _) => ("pin", "Exempt from rolling expiry. Still uses disk space."),
     };
-    let (width, height) = terminal::size()?;
-    require!(
-        width >= 78 && usize::from(height) >= 7 + expired.len(),
-        "Enlarge the terminal to review the complete retention change"
-    );
-    let mut out = io::stdout().lock();
-    execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-    writeln!(out, " BAY / History / {verb} {}\r", point.id)?;
-    writeln!(out, " {effect}\r")?;
-    writeln!(out, " Checkpoints expiring now: {}\r", expired.len())?;
-    for id in expired {
-        let session = if expiring_sessions.contains(&id) {
-            " + encrypted session"
-        } else {
-            ""
-        };
-        writeln!(out, "   {id}{session}\r")?;
-    }
-    writeln!(
-        out,
-        " Review: {hash}\r\n y confirm / any other key cancels\r"
-    )?;
-    out.flush()?;
-    drop(out);
-    if review_key((width, height))? != Some(KeyCode::Char('y')) {
+    let size = terminal::size()?;
+    let mut lines = vec![
+        format!("Bay: {}", point.workspace),
+        format!("Checkpoint: {}", point.id),
+        format!("Checkpoints expiring now: {}", expired.len()),
+    ];
+    budget::losses(&mut lines, size.0, &expired, &expiring_details);
+    lines.push(format!("Review: {hash}"));
+    if !conversation::confirm_with_key(size, "History", verb, effect, &lines, 'y')? {
         return Ok(" Cancelled".into());
     }
-    crate::actions::stopped(
+    match crate::actions::stopped(
         root,
         ws,
         &[
@@ -100,8 +79,13 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
             "--confirm".into(),
             hash,
         ],
-    )?;
-    Ok(format!(" Saved: {verb} {}", point.id))
+    ) {
+        Ok(()) => Ok(format!(" Saved: {verb} {}", point.id)),
+        Err(crate::Error::History(bay_history::Error::Cleanup(_))) => {
+            Ok(format!(" Saved: {verb}. Cleanup pending."))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn storage(ws: &Path) -> Result<()> {
@@ -897,7 +881,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                 if key.code == KeyCode::Char('p') {
                     message = match change_pin(root, row, &ws, &points[at]) {
                         Ok(status) => status,
-                        Err(e) => format!(" Pin review failed: {e}"),
+                        Err(crate::Error::Busy(_)) => {
+                            " Pin review failed: workspace busy. Stop or wait.".into()
+                        }
+                        Err(e @ crate::Error::PinsDisabled) => format!(" {e}"),
+                        Err(_) => " Pin review failed. Check settings and refresh.".into(),
                     };
                 }
                 let mut next = load()?;

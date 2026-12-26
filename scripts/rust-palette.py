@@ -626,6 +626,12 @@ def history_budget(bay, base, env, run):
         ui.step(None, QUIT)
         ui.resize(60, 12)
         ui.step(b'h', b'BAY / History', saved)
+        for verb in ('pin', 'unpin'):
+            preview = json.loads(cp(verb, saved, '-n'))
+            frame = ui.step(b'p', b'History / ' + verb.encode(), b'y confirm', saved)
+            assert preview['plan_id'].encode() in b''.join(frame.split())
+            ui.step(b'y', b'Saved: ' + verb.encode(), saved)
+            assert json.loads(cp('list'))[0]['pinned'] == (verb == 'pin')
         review()
         later = cp('--label', 'later')
         ui.step(b'Y', b'Budget not confirmed')

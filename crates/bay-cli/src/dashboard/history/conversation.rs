@@ -314,6 +314,17 @@ pub(super) fn confirm_pages(
     destination: &str,
     lines: &[String],
 ) -> Result<bool> {
+    confirm_with_key(size, action, title, destination, lines, 'Y')
+}
+
+pub(super) fn confirm_with_key(
+    size: (u16, u16),
+    action: &str,
+    title: &str,
+    destination: &str,
+    lines: &[String],
+    confirm: char,
+) -> Result<bool> {
     let (width, height) = size;
     require!(width >= 60 && height >= 12, "Enlarge terminal for review");
     let mut rows = Vec::new();
@@ -337,11 +348,11 @@ pub(super) fn confirm_pages(
         if index + 1 == total {
             write!(
                 out,
-                " Y confirm {} / any other key cancels",
+                " {confirm} confirm {} / any other key cancels",
                 action.to_ascii_lowercase()
             )?;
             out.flush()?;
-            return Ok(review_key(size)? == Some(KeyCode::Char('Y')));
+            return Ok(review_key(size)? == Some(KeyCode::Char(confirm)));
         }
         write!(out, " Space next page / any other key cancels")?;
         out.flush()?;

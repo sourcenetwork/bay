@@ -511,6 +511,8 @@ pub(crate) fn capture_review(
 pub(crate) struct PinReview {
     pub plan_id: String,
     pub expire: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub expiring_details: std::collections::BTreeMap<String, bay_history::Expiry>,
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub expiring_sessions: std::collections::BTreeSet<String>,
 }
@@ -522,10 +524,9 @@ pub(crate) fn pin_review(
     pin: bool,
     selected: Option<&bay_history::Point>,
 ) -> Result<PinReview> {
-    require!(
-        !pin || cfg.checkpoints.allow_pinning,
-        "New checkpoint pins disabled by approved settings"
-    );
+    if pin && !cfg.checkpoints.allow_pinning {
+        return Err(Error::PinsDisabled);
+    }
     let pending = bay_history::pin(ws, id, pin, true, cfg.checkpoints.limit())?;
     let verb = if pin { "pin" } else { "unpin" };
     let points = bay_history::list(ws)?;
@@ -541,14 +542,26 @@ pub(crate) fn pin_review(
     }
     let plan_id = review_id(cfg, verb, (id, &pending, &points))?;
     let expired: std::collections::HashSet<_> = pending.iter().collect();
-    let expiring_sessions = points
-        .into_iter()
-        .filter(|p| p.session && expired.contains(&p.id))
-        .map(|p| p.id)
-        .collect();
+    let mut expiring_sessions = std::collections::BTreeSet::new();
+    let mut expiring_details = std::collections::BTreeMap::new();
+    for p in points.into_iter().filter(|p| expired.contains(&p.id)) {
+        if p.session {
+            expiring_sessions.insert(p.id.clone());
+        }
+        expiring_details.insert(
+            p.id,
+            bay_history::Expiry {
+                cause: p.cause,
+                label: p.label,
+                coverage: p.coverage,
+                session: p.session,
+            },
+        );
+    }
     Ok(PinReview {
         plan_id,
         expire: pending,
+        expiring_details,
         expiring_sessions,
     })
 }

@@ -4,6 +4,37 @@ use crossterm::terminal;
 use serde_json::Value;
 use std::path::Path;
 
+pub(super) fn losses(
+    lines: &mut Vec<String>,
+    width: u16,
+    ids: &[String],
+    details: &std::collections::BTreeMap<String, bay_history::Expiry>,
+) {
+    for id in ids {
+        let loss = &details[id];
+        let session = if loss.session {
+            " + encrypted session"
+        } else {
+            ""
+        };
+        lines.push(format!("{id}{session}"));
+        lines.push(format!("{} / {}", loss.cause, loss.coverage));
+        if let Some(label) = &loss.label {
+            let escaped = label.escape_default().to_string();
+            let mut parts = Vec::new();
+            super::super::details::wrap(
+                &mut parts,
+                &escaped,
+                usize::from(width.saturating_sub(9).max(1)),
+            );
+            for (index, part) in parts.into_iter().enumerate() {
+                let prefix = if index == 0 { "Label: " } else { "| " };
+                lines.push(format!("{prefix}{part}"));
+            }
+        }
+    }
+}
+
 fn limit(bytes: Option<u64>) -> String {
     bytes.map_or_else(|| "unlimited".into(), |n| format!("{n} bytes"))
 }
@@ -41,25 +72,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
         "Pins and protection stay. Disk space freed may differ.".into(),
         format!("Permanently expiring: {}", usage.expiring.len()),
     ];
-    for id in &usage.expiring {
-        let loss = &usage.expiring_details[id];
-        lines.push(format!("Expire: {id}"));
-        let session = if loss.session {
-            " + encrypted session"
-        } else {
-            ""
-        };
-        lines.push(format!("{} / {}{session}", loss.cause, loss.coverage));
-        if let Some(label) = &loss.label {
-            let escaped = label.escape_default().to_string();
-            let mut parts = Vec::new();
-            super::super::details::wrap(&mut parts, &escaped, usize::from(size.0 - 9));
-            for (index, part) in parts.into_iter().enumerate() {
-                let prefix = if index == 0 { "Label: " } else { "| " };
-                lines.push(format!("{prefix}{part}"));
-            }
-        }
-    }
+    losses(&mut lines, size.0, &usage.expiring, &usage.expiring_details);
     lines.push(format!("Review: {hash}"));
     if !confirm_pages(
         size,
