@@ -136,6 +136,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
+  bay policy inventory --account SLOT        saved grants across registered Bays
   bay policy audit [--unknown | --capacity]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
@@ -330,6 +331,18 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 "usage: bay emergency-stop --all [--revoke]"
             );
             runtime::emergency_all(&root, &owner, flags.len() == 2)
+        }
+        "policy" if args.get(1).is_some_and(|verb| verb == "inventory") => {
+            let [flag, alias] = &args[2..] else {
+                return Err(Error::Refused(
+                    "usage: bay policy inventory --account SLOT".into(),
+                ));
+            };
+            require!(
+                flag == "--account",
+                "usage: bay policy inventory --account SLOT"
+            );
+            runtime::account_inventory(&root, alias)
         }
         "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
             "owner": owner,

@@ -412,6 +412,36 @@ fn launch(ws: &Path, cfg: &Config, pin: &str) -> Result<UnixStream> {
     connect(ws)
 }
 
+pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
+    let filter = bay_broker::AccountFilter::new(alias)?;
+    let paths = store::workspaces(root)?;
+    let mut matches = Vec::new();
+    let mut unavailable = Vec::new();
+    for ws in &paths {
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        let result = config::load(root, ws).and_then(|_| Ok(filter.inventory(ws)?));
+        match result {
+            Ok(saved) if !saved.is_empty() => {
+                matches.push(serde_json::json!({"id":id,"saved":saved}))
+            }
+            Ok(_) => {}
+            Err(_) => unavailable.push(id),
+        }
+    }
+    require!(
+        store::workspaces(root)? == paths,
+        "workspace inventory changed; retry"
+    );
+    crate::actions::output(&serde_json::json!({
+        "examined":paths.len(), "matches":matches, "unavailable":unavailable,
+    }))?;
+    require!(
+        unavailable.is_empty(),
+        "account inventory incomplete; check unavailable workspaces"
+    );
+    Ok(())
+}
+
 /// Never launch or signal a PID discovered in a file. The live supervisor
 /// checks the registry and workspace identity on the same request as Stop.
 pub(crate) fn emergency_all(root: &Path, owner: &str, revoke: bool) -> Result<()> {

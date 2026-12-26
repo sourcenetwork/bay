@@ -238,6 +238,13 @@ impl Grant {
         }
     }
 
+    fn uses_account(&self, alias: &str) -> bool {
+        self.fields()
+            .3
+            .and_then(|c| c.slot.as_ref())
+            .is_some_and(|slot| slot.name == alias)
+    }
+
     fn status(&self, approved: bool) -> &'static str {
         let (_, _, expires, credential) = self.fields();
         if unix_time() >= expires {
@@ -292,6 +299,47 @@ fn list(ws: &Path) -> Result<Value> {
     Ok(Value::Array(
         grants.iter().map(|g| g.summary(approved)).collect(),
     ))
+}
+
+/// Exact saved alias, independent of whether the host binding still exists.
+pub struct AccountFilter<'a>(&'a str);
+
+impl<'a> AccountFilter<'a> {
+    pub fn new(alias: &'a str) -> Result<Self> {
+        super::account::validate_name(alias)?;
+        Ok(Self(alias))
+    }
+
+    /// Report saved scope only. No account file or credential is consulted.
+    pub fn inventory(&self, ws: &Path) -> Result<Vec<Value>> {
+        workspace(ws)?;
+        let record = Config::read(ws)?;
+        if record.as_ref().is_none_or(|r| r.head.is_none()) {
+            verify(
+                Approval::read(ws.join(LOCK), 64)?.is_none_or(|(_, bytes)| bytes.is_empty()),
+                "missing managed policy body",
+            )?;
+        }
+        let Some(record) = record else {
+            return Ok(Vec::new());
+        };
+        record.config.validate()?;
+        let rows = record
+            .config
+            .grants
+            .iter()
+            .filter(|g| g.uses_account(self.0))
+            .map(|g| {
+                let (_, operation, expires) = g.scope();
+                json!({"operation":operation,"expires":expires})
+            })
+            .collect();
+        verify(
+            record.source.unchanged() && record.head.as_ref().is_none_or(Approval::unchanged),
+            "policy changed during inventory",
+        )?;
+        Ok(rows)
+    }
 }
 
 /// Saved authority for host displays, without destinations or credential references.
@@ -364,16 +412,12 @@ fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
     } else {
         // Match the saved alias, not today's binding. Withdrawal must work
         // even after an account was rotated, removed or made unreadable.
-        let (removed, retained): (Vec<_>, Vec<_>) = config.grants.into_iter().partition(|grant| {
-            let (name, _, _, credential) = grant.fields();
-            match target {
-                Withdrawal::Name(route) => name == route,
-                Withdrawal::Account(alias) => credential
-                    .and_then(|c| c.slot.as_ref())
-                    .is_some_and(|slot| slot.name == alias),
+        let (removed, retained): (Vec<_>, Vec<_>) =
+            config.grants.into_iter().partition(|grant| match target {
+                Withdrawal::Name(route) => grant.fields().0 == route,
+                Withdrawal::Account(alias) => grant.uses_account(alias),
                 Withdrawal::All => unreachable!(),
-            }
-        });
+            });
         if removed.is_empty() {
             return Err(Error::Denied);
         }

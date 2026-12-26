@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Saved account inventory (Partial).** Debug `34f25e7ac8bac876755f8a6a2690a30894632ea1227fde03bc16010fa9928af2`: one binding, three broker and four Draft checks plus Clippy and Dylint passed. Two Bays retained different counts after removing the binding. Corrupt or missing policy bodies with outstanding heads produced partial results and nonzero exit. A disposable Git exercise distinguished push and fetch after removing both inputs and returned no matches after withdrawal. No provider calls or real credentials.
+
 **X1 · Peer publication clock (Partial).** Debug `302d40bdc17767fb9bb9098c039685d3c8738c4463418a0c3663cf7a16dc453f`: 30 peer and device controls, two CLI file scenarios, Clippy and Dylint passed. Successful previews and signed replies retained a later publication second across reopen. A repeated clock change withheld the unstable view. Restoring the original registry owner after a mid-review replacement did not restore the previous release plan. Local fixtures, not independent machines.
 
 **X1 · Combined local peer review (Partial).** Debug `6cc9d713c6f8b262ed656d05245111226ef5add06580ff83063b5a31de277600`: 18 peer controls including PINC/Vera, two CLI file scenarios (Live and Draft), Clippy and Dylint passed. Three local endpoints exercised opposing directions, unreleased offers, contention, mixed deadlines and clock rollback. Changed approval, removed channels and outstanding guest custody invalidated old plans. No cross-device queue or placement claim.

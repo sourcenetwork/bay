@@ -81,14 +81,18 @@ pub(super) struct Resolved {
     pub credential_ref: PathBuf,
 }
 
-pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Result<Resolved> {
+pub(super) fn validate_name(name: &str) -> Result<()> {
     verify(
         (1..=64).contains(&name.len())
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)),
         "invalid account name",
-    )?;
+    )
+}
+
+pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Result<Resolved> {
+    validate_name(name)?;
     let root = ws
         .parent()
         .filter(|p| p.ends_with("workspaces"))

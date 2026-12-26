@@ -2039,6 +2039,55 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
         );
     }
     fs::remove_file(&slot).unwrap();
+    let inventory = ["policy", "inventory", "--account", "work"];
+    let saved = f.json(&inventory);
+    assert_eq!(saved["examined"], 2);
+    let ids = saved["matches"].as_array().unwrap();
+    assert_eq!(ids.len(), 2);
+    for row in ids {
+        let count = if row["id"] == other { 1 } else { 2 };
+        let grants = row["saved"].as_array().unwrap();
+        assert_eq!(grants.len(), count);
+        for grant in grants {
+            assert_eq!(grant["operation"], "model.chat");
+            assert!(grant["expires"].is_u64());
+            assert_eq!(grant.as_object().unwrap().len(), 2);
+        }
+    }
+    for sensitive in [
+        "host-only",
+        "fixture-secret",
+        "alternate",
+        "example.org",
+        "Authorization",
+    ] {
+        assert!(!saved.to_string().contains(sensitive));
+    }
+    f.bad(&["policy", "inventory", "--account", "../work"]);
+    f.bad(&["policy", "inventory", "--account", "work", "--id", &other]);
+    assert_eq!(
+        f.json(&["policy", "inventory", "--account", "Work"])["matches"],
+        serde_json::json!([])
+    );
+    let other_policy = f.root.join("workspaces").join(&other).join("broker.json");
+    let copy = fs::read(&other_policy).unwrap();
+    fs::write(&other_policy, b"unreadable-private-data").unwrap();
+    let broken = f.run(&inventory);
+    assert!(!broken.status.success());
+    let partial: Value = serde_json::from_slice(&broken.stdout).unwrap();
+    assert_eq!(partial["unavailable"], serde_json::json!([other]));
+    assert_eq!(partial["matches"].as_array().unwrap().len(), 1);
+    assert!(!String::from_utf8_lossy(&broken.stderr).contains("unreadable-private-data"));
+    let held = other_policy.with_extension("held");
+    fs::rename(&other_policy, &held).unwrap();
+    let missing = f.run(&inventory);
+    assert!(!missing.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&missing.stdout).unwrap(),
+        partial
+    );
+    fs::rename(&held, &other_policy).unwrap();
+    fs::write(&other_policy, copy).unwrap();
     let revoke = ["policy", "revoke", "--account", "work"];
     let before = f.json(&["policy", "list"]);
     f.bad(&["policy", "revoke", "--account", "unknown"]);
@@ -2047,6 +2096,9 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     assert_eq!(f.json(&["policy", "list"]), before);
     f.ok(&revoke);
     f.bad(&revoke);
+    let saved = f.json(&inventory);
+    assert_eq!(saved["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["matches"][0]["id"], other);
     let remaining = f.json(&["policy", "list"]);
     assert_eq!(remaining, serde_json::json!([before[2]]));
     assert_eq!(remaining[0]["name"], "work");
