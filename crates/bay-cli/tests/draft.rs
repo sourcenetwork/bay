@@ -1416,7 +1416,9 @@ ttl_seconds = 300
     assert!(!f.root.join("peers").exists());
     let pending =
         |actor: &str, peer: &str| f.json(&["peer", "--id", actor, "list", peer, "--pending"]);
+    let queue = |actor: &str| f.json(&["peer", "--id", actor, "pending"]);
     assert_eq!(pending(&b, a), serde_json::json!([]));
+    assert_eq!(queue(&b)["pending"], serde_json::json!([]));
     assert!(!f.root.join("peers").exists());
     fs::write(sender.join("project/share/report"), "later").unwrap();
     let offered = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
@@ -1426,6 +1428,8 @@ ttl_seconds = 300
     let release = offered["plan_id"].as_str().unwrap();
     let accept = ["peer", "--id", &b, "accept-file", a, exchange];
     assert_eq!(pending(a, &b)[0]["exchange_id"], exchange);
+    assert_eq!(queue(a)["pending"], pending(a, &b));
+    assert_eq!(queue(&b)["pending"], serde_json::json!([]));
     let unrelated = f.ok(&["enroll", "other", "--empty", "--yes"]);
     assert_eq!(pending(a, &unrelated), serde_json::json!([]));
     assert_eq!(pending(&b, a), serde_json::json!([]));
@@ -1444,6 +1448,8 @@ ttl_seconds = 300
     let inbox = pending(&b, a);
     assert_eq!(inbox[0]["exchange_id"], exchange);
     assert_eq!(pending(&b, &unrelated), serde_json::json!([]));
+    assert_eq!(queue(&b)["pending"], inbox);
+    assert_eq!(queue(a)["pending"], serde_json::json!([]));
     assert!(inbox[0].get("hex").is_none() && inbox[0].get("path").is_none());
     f.bad(&["peer", "--id", &b, "receive", a, exchange, "-n"]);
     f.bad(&accept);

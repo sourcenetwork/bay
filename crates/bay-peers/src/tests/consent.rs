@@ -2,6 +2,167 @@ use super::*;
 use std::cell::Cell;
 
 #[test]
+fn queue_sorts_both_directions_and_identifies_gaps_without_read_receipts() -> Result<()> {
+    let p = Pair::new();
+    let c = Uuid::new_v4();
+    fs::DirBuilder::new().mode(0o700).create(p.ws(c))?;
+    let inbound = policy(c, "both", "in", 1024, 20);
+    let channels = policy(p.b, "both", "out", 1024, 60)
+        + &inbound[inbound.find("[[peers.channels]]").unwrap()..];
+    p.configure(p.a, 2, &channels);
+    p.configure(c, 1, &policy(p.a, "out", "out", 1024, 60));
+    let root = p.root.path();
+    let peers = Endpoint::load(&p.ws(p.a), p.a, OWNER)?.peers;
+    let queue = || peers.pending_at(root, p.a, 2, OWNER, || Ok(105));
+    let (out, _) = p.prepare();
+    let incoming = Host::lock(root, &p.ws(c), p.a)?.execute(
+        Action::Note {
+            channel: "review",
+            text: Zeroizing::new(NOTE.into()),
+        },
+        || Ok(101),
+    )?;
+    let id = uuid(incoming["exchange_id"].as_str().unwrap())?;
+    assert_eq!(queue()?["pending"].as_array().unwrap().len(), 1);
+    Host::lock(root, &p.ws(c), p.a)?
+        .execute(Action::Release(id, incoming["plan_id"].as_str()), || {
+            Ok(106)
+        })?;
+    let queue = || peers.pending_at(root, p.a, 2, OWNER, || Ok(107));
+    let all = queue()?;
+    assert_eq!(all["pending"][0]["exchange_id"], id.to_string());
+    assert_eq!(all["pending"][1]["exchange_id"], out.to_string());
+    assert!(!all.to_string().contains("synthetic-private-note"));
+    let busy = store::lock(&p.ws(c))?;
+    let partial = queue()?;
+    assert_eq!(partial["unavailable"], serde_json::json!([c]));
+    assert_eq!(partial["pending"], serde_json::json!([all["pending"][1]]));
+    drop(busy);
+    assert_eq!(queue()?, all);
+    let busy = store::lock(&p.ws(c))?;
+    let now = Cell::new(120);
+    let crossed = peers.pending_at(root, p.a, 2, OWNER, || Ok(now.replace(121)))?;
+    assert_eq!(crossed, partial);
+    drop(busy);
+    assert!(matches!(
+        peers.pending_at(root, p.a, 2, OWNER, || Ok(120)),
+        Err(Error::Rollback)
+    ));
+    assert!(matches!(queue(), Err(Error::Rollback)));
+    let after = peers.pending_at(root, p.a, 2, OWNER, || Ok(121))?;
+    assert_eq!(after["pending"], partial["pending"]);
+    Ok(())
+}
+
+#[test]
+fn queue_withholds_a_changed_endpoint_and_retires_its_offer() -> Result<()> {
+    for rollback in [true, false] {
+        let p = Pair::new();
+        let (id, plan) = p.prepare();
+        let peers = Endpoint::load(&p.ws(p.a), p.a, OWNER)?.peers;
+        let path = p.ws(p.b).join("bay.toml");
+        let original = fs::read(&path)?;
+        let changed = Cell::new(false);
+        let result = peers.pending_at(p.root.path(), p.a, 1, OWNER, || {
+            if !changed.replace(true) {
+                put(&path, &[original.as_slice(), b"\n# changed"].concat());
+            } else if rollback {
+                return Ok(100);
+            }
+            Ok(101)
+        });
+        if rollback {
+            assert!(matches!(result, Err(Error::Rollback)));
+        } else {
+            assert!(matches!(result, Err(Error::Approval)));
+        }
+        put(&path, &original);
+        assert!(matches!(
+            p.act(p.a, Action::Release(id, Some(&plan)), 102),
+            Err(Error::Replay)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn queue_settles_invalid_actors_guest_custody_and_removed_channels() -> Result<()> {
+    for actor in [true, false] {
+        for guest in [true, false] {
+            let p = Pair::new();
+            let (id, plan) = p.prepare();
+            let peers = Endpoint::load(&p.ws(p.a), p.a, OWNER)?.peers;
+            let ws = p.ws(if actor { p.a } else { p.b });
+            let path = ws.join("bay.toml");
+            let original = fs::read(&path)?;
+            if guest {
+                put(&ws.join("machine.json"), b"{}");
+            } else {
+                put(&path, &[original.as_slice(), b"\n# changed"].concat());
+            }
+            let result = peers.pending_at(p.root.path(), p.a, 1, OWNER, || Ok(101));
+            if actor {
+                assert!(matches!(result, Err(Error::Approval | Error::Busy)));
+            } else {
+                let report = result?;
+                assert_eq!(report["unavailable"], serde_json::json!([p.b]));
+                assert_eq!(report["pending"], serde_json::json!([]));
+            }
+            if guest {
+                fs::remove_file(ws.join("machine.json"))?;
+            }
+            put(&path, &original);
+            assert!(matches!(
+                p.act(p.a, Action::Release(id, Some(&plan)), 102),
+                Err(Error::Replay)
+            ));
+        }
+    }
+    let p = Pair::new();
+    let (id, plan) = p.prepare();
+    p.configure(p.a, 2, "");
+    Peers::default().pending_at(p.root.path(), p.a, 2, OWNER, || Ok(101))?;
+    p.configure(p.a, 1, &policy(p.b, "out", "out", 2048, 120));
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&plan)), 102),
+        Err(Error::Rollback)
+    ));
+    Ok(())
+}
+
+#[test]
+fn locked_only_peer_cannot_hide_expiry_or_revive_the_clock() -> Result<()> {
+    let expiring = Pair::new();
+    expiring.prepare();
+    let actor = Endpoint::load(&expiring.ws(expiring.a), expiring.a, OWNER)?;
+    let tick = Cell::new(159);
+    assert!(matches!(
+        actor
+            .peers
+            .pending_at(expiring.root.path(), expiring.a, 1, OWNER, || Ok(
+                tick.replace(160)
+            )),
+        Err(Error::Replay)
+    ));
+    let p = Pair::new();
+    let (id, plan) = p.prepare();
+    let peers = Endpoint::load(&p.ws(p.a), p.a, OWNER)?.peers;
+    let busy = store::lock(&p.ws(p.b))?;
+    let report = peers.pending_at(p.root.path(), p.a, 1, OWNER, || Ok(160))?;
+    assert_eq!(report["unavailable"], serde_json::json!([p.b]));
+    drop(busy);
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&plan)), 159),
+        Err(Error::Rollback)
+    ));
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&plan)), 160),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+#[test]
 fn pending_reviews_follow_the_acting_endpoint_and_earliest_expiry() -> Result<()> {
     let p = Pair::new();
     let empty = serde_json::json!([]);

@@ -1,3 +1,4 @@
+mod pending;
 mod report;
 use crate::{Error, Result, digest, store};
 pub use report::Channels;

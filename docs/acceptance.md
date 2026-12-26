@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Combined local peer review (Partial).** Debug `6cc9d713c6f8b262ed656d05245111226ef5add06580ff83063b5a31de277600`: 18 peer controls including PINC/Vera, two CLI file scenarios (Live and Draft), Clippy and Dylint passed. Three local endpoints exercised opposing directions, unreleased offers, contention, mixed deadlines and clock rollback. Changed approval, removed channels and outstanding guest custody invalidated old plans. No cross-device queue or placement claim.
+
 **W1/W5 · Proposed rolling-limit warning (Partial).** Debug `e3de806276fff8648f42011ac4f3d1908ab87e2ed7eb63db8bd96e847d851233`: two session and four Draft controls, `scripts/rust-palette.py`, Clippy and Dylint passed. Both Settings surfaces counted an encrypted point at risk. A held history writer produced an unavailable estimate. Under delegation an active Process with a pinned checkpoint, a rolling save and a byte budget reported one at risk, zero encrypted, without IDs or labels. No configuration adoption during inspection.
 
 **W5 · Paged Pin and Unpin (Partial).** Debug `ba5a73d92ec6009a8480d4e0f427a1181454e7ba2a90434d4b0976b813854a09`: three Draft tests, `scripts/rust-palette.py`, delegated `scripts/rust-workspaces.py` with `--exchange-only` and separately `--pi-only --pi .build/pi-bin`, Clippy and Dylint passed. At 60×12, the pinned filter showed a loss outside that filter. Early **y** and confirmation after resize cancelled. A fresh final-page approval expired only the oldest eligible rolling checkpoint. The disabled-pinning message remained explicit.

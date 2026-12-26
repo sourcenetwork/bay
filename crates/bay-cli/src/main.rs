@@ -143,6 +143,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer channels [--id ID]                 compare channel policies without sending
   bay peer note|release|receive|cancel|reject
   bay peer list PEER_UUID [--pending]         local reviews first by expiry with --pending
+  bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
@@ -530,6 +531,12 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             ) =>
         {
             Ok(bay_peers::device(root, &ws, rest, git::remote_status)?)
+        }
+        "peer" if rest == ["pending"] => {
+            actions::output(
+                &cfg.peers
+                    .pending(root, cfg.id, cfg.generation, &cfg.owner)?,
+            )
         }
         "peer" if rest == ["channels"] => {
             actions::output(
