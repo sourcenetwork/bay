@@ -25,8 +25,8 @@ pub use restore::{
     preview, preview_undo, receipts, reconcile, restore, restore_reviewed, saved_diff,
     selected_restore, undo_restore,
 };
+pub use store::{Page, RecentEvent, page, recent_events};
 pub use store::{Point, SessionCapture, latest_session, session_bytes, verify_sessions};
-pub use store::{RecentEvent, recent_events};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::collections::BTreeSet;

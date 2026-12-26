@@ -5339,6 +5339,54 @@ fn fork_approval_includes_destination_defaults_even_with_deferred_images() {
 }
 
 #[test]
+fn checkpoint_pages_skip_expired_points_and_refuse_changed_history() {
+    let f = Fixture::new();
+    f.enroll();
+    let page = |args: &[&str]| f.json(&[&["checkpoint", "list", "--limit"][..], args].concat());
+    assert!(page(&["1"])["next"].is_null());
+    for i in 0..5 {
+        f.ok(&["checkpoint", "--label", &format!("row {i}")]);
+    }
+    let all = f.json(&["checkpoint", "list"]);
+    let first = page(&["2"]);
+    assert_eq!(first["retained"], 4);
+    let token = first["next"].as_str().unwrap();
+    let second = page(&["1", "--cursor", token]);
+    let last = page(&["100", "--cursor", second["next"].as_str().unwrap()]);
+    assert!(last["next"].is_null());
+    assert_eq!(last["points"][0]["id"], "origin");
+    let combined: Vec<_> = [&first, &second, &last]
+        .into_iter()
+        .flat_map(|v| v["points"].as_array().unwrap())
+        .collect();
+    assert_eq!(serde_json::to_value(combined).unwrap(), all);
+    assert!(page(&["2", "--cursor", token])["next"].is_null());
+    for n in ["0", "101", "-1", "18446744073709551616"] {
+        f.bad(&["checkpoint", "list", "--limit", n]);
+    }
+    let refuse = |s: &str| {
+        f.bad(&["checkpoint", "list", "--limit", "2", "--cursor", s]);
+    };
+    for invalid in ["", ":", "0:bad", "invalid", &format!("0{token}")] {
+        refuse(invalid);
+    }
+    let id = all[1]["id"].as_str().unwrap();
+    let pin = f.json(&["checkpoint", "pin", id, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        id,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    refuse(token);
+    let pinned = page(&["2"]);
+    assert_eq!(pinned["points"][1]["pinned"], true);
+    f.ok(&["checkpoint"]);
+    refuse(pinned["next"].as_str().unwrap());
+}
+
+#[test]
 fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -5354,6 +5402,10 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     fs::rename(manifest(1), &missing).unwrap();
     f.bad(&["checkpoint", "list"]);
     let one = f.json(&latest);
+    let page = ["checkpoint", "list", "--limit", "1"];
+    let first = f.json(&page);
+    assert_eq!(first["points"], one);
+    f.bad(&[&page[..], &["--cursor", first["next"].as_str().unwrap()]].concat());
     assert_eq!(one[0]["id"], id);
     assert_eq!(one, serde_json::json!([all[0]]));
     fs::rename(&missing, manifest(1)).unwrap();
@@ -5363,6 +5415,7 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     let marker = ws.join("history/capture");
     fs::write(&marker, "pending").unwrap();
     f.bad(&latest);
+    f.bad(&page);
     assert_eq!(read(&marker), "pending");
 }
 

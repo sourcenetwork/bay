@@ -171,6 +171,61 @@ pub struct RecentEvent {
     pub incomplete: bool,
 }
 
+/// A bounded window onto one committed index. No open handle between pages.
+#[derive(Serialize)]
+pub struct Page {
+    pub retained: usize,
+    pub points: Vec<Point>,
+    pub next: Option<String>,
+}
+
+pub fn page(ws: &Path, limit: usize, cursor: Option<&str>) -> Result<Page> {
+    check(
+        (1..=100).contains(&limit),
+        "checkpoint page size must be 1..100",
+    )?;
+    let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;
+    check(!store.cleanup_pending()?, "history cleanup pending")?;
+    let state = &store.state;
+    let retained = store.retained_count();
+    let revision = if cursor.is_some() || retained > limit {
+        Some(disk::digest(state)?)
+    } else {
+        None
+    };
+    let token_for = |index: usize| -> Result<String> {
+        Ok(format!("{index}:{}", disk::digest(&(&revision, index))?))
+    };
+    let before = if let Some(token) = cursor {
+        let (position, _) = token
+            .split_once(':')
+            .ok_or(Error::Invalid("invalid checkpoint cursor"))?;
+        let index = position
+            .parse::<usize>()
+            .map_err(|_| Error::Invalid("invalid checkpoint cursor"))?;
+        check(
+            index < state.events.len() && token == token_for(index)?,
+            "invalid or stale checkpoint cursor; restart from the first page",
+        )?;
+        index
+    } else {
+        state.events.len()
+    };
+    let mut points = Vec::with_capacity(limit.min(retained));
+    let mut events = store.retained().rev().skip_while(|(i, _)| *i >= before);
+    let mut last = 0;
+    for (index, digest) in events.by_ref().take(limit) {
+        points.push(store.point(store.load(index)?, digest)?);
+        last = index;
+    }
+    let next = events.next().map(|_| token_for(last)).transpose()?;
+    Ok(Page {
+        retained,
+        points,
+        next,
+    })
+}
+
 /// Return a count and at most five retained events under one nonblocking lock.
 pub fn recent_events(ws: &Path) -> Result<(usize, Vec<RecentEvent>)> {
     let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;
