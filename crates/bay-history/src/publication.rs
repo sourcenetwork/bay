@@ -18,6 +18,7 @@ fn interrupted_collection_without_capture_is_not_a_ready_timeline() -> Result<()
     crate::disk::mkdir(&ws.join("project"))?;
     save(&ws, "origin", None, None)?;
     let id = save(&ws, "manual", None, None)?;
+    let origin = crate::list(&ws)?.pop().unwrap();
     let dir = ws.join("history");
     {
         // Reproduce a durable retention decision before its object sweep.
@@ -31,10 +32,12 @@ fn interrupted_collection_without_capture_is_not_a_ready_timeline() -> Result<()
     assert!(crate::index_summary(&ws)?.interrupted);
     assert!(crate::usage(&ws)?.storage.unwrap().cleanup_pending);
     assert!(crate::recent_events(&ws).is_err());
+    assert!(origin.verify_selected(&ws).is_err());
     assert_eq!(before, fs::read(dir.join("index"))?);
     crate::reconcile(&ws)?;
     assert!(!crate::index_summary(&ws)?.interrupted);
     assert_eq!(crate::recent_events(&ws)?.0, 1);
+    origin.verify_selected(&ws)?;
     assert!(matches!(verify(&ws, &id), Err(crate::Error::Expired(_))));
     verify(&ws, "origin")
 }

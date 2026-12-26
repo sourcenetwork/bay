@@ -229,6 +229,8 @@ Keep the damaged file. To recover from an earlier session-inclusive checkpoint, 
 
 Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the arrows select a point. Page Up/Down move through longer histories. **Protected** and **Pinned** are independent. **R** reloads the timeline and keeps the selected point if it still exists. With the workspace stopped, **v** verifies the selected manifest and stored contents, including the host side of a paired point. This does not compare or restore current files. **Esc** or **q** returns to the same filtered workspace list.
 
+**v** checks only the displayed revision. It can run alongside another settled check and never repairs interrupted storage. If the workspace or history is busy, wait for the writer before retrying. After Reset or expiry, press **R** and review the new selection. To check every point and undo receipt, use `bay checkpoint verify --all`.
+
 | Second terminal | Result |
 | --- | --- |
 | Watch | Output only. Ctrl-] leaves the viewer. |

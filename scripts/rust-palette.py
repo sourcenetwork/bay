@@ -674,8 +674,29 @@ def mixed_history(bay, base, env, run):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             frame = panel.step(b'J', b'Journal unavailable')
             assert os.fsencode(base) not in frame and b'/workspaces/' not in frame
+            frame = panel.step(b'v', b'Workspace busy', b'retry v')
+            assert os.fsencode(base) not in frame and b'Verification failed' not in frame
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            panel.step(b'v', b'Verified checkpoint ' + saved)
         finally:
             os.close(lock)
+        lock = os.open(project.parent / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            frame = panel.step(b'v', b'History busy', b'retry v')
+            assert os.fsencode(base) not in frame and b'Verification failed' not in frame
+        finally:
+            os.close(lock)
+        panel.step(b'v', b'Verified checkpoint ' + saved)
+        approved = project.parent / 'bay.lock'
+        mode = approved.stat().st_mode & 0o777
+        try:
+            approved.chmod(0o666)
+            frame = panel.step(b'v', b'Workspace changed or unavailable', b'Refresh the list')
+            assert os.fsencode(base) not in frame and b'/workspaces/' not in frame
+        finally:
+            approved.chmod(mode)
+        panel.step(b'v', b'Verified checkpoint ' + saved)
     finally:
         panel.abort()
     assert not path.exists() and not list(sessions.glob('*.jsonl'))

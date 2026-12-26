@@ -125,6 +125,26 @@ pub(crate) struct Locks {
 /// a previous supervisor or acquiring authority over a Live project.
 pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
     let workspace = store::lock(ws)?;
+    require_stopped(ws)?;
+    require!(
+        !bay_history::index_summary(ws)?.interrupted,
+        "finish checkpoint recovery before inspection"
+    );
+    Ok(Locks {
+        workspace,
+        _original: None,
+    })
+}
+
+/// The caller must verify the selected manifest and cleanup state under
+/// a history read lock. Do not use this guard to inspect mutable files.
+pub(crate) fn history_reader(ws: &Path) -> Result<File> {
+    let workspace = store::DirectoryLock::Shared.acquire(ws)?;
+    require_stopped(ws)?;
+    Ok(workspace)
+}
+
+fn require_stopped(ws: &Path) -> Result<()> {
     for marker in [
         "scope",
         "machine.json",
@@ -138,14 +158,7 @@ pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
             "finish Stop or pending recovery before inspection"
         );
     }
-    require!(
-        !bay_history::index_summary(ws)?.interrupted,
-        "finish checkpoint recovery before inspection"
-    );
-    Ok(Locks {
-        workspace,
-        _original: None,
-    })
+    Ok(())
 }
 
 pub(crate) fn offline(ws: &Path) -> Result<Locks> {

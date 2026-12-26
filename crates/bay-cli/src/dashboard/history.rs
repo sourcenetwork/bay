@@ -160,23 +160,12 @@ fn storage(ws: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify(root: &Path, row: &Value, point: &Point) -> Result<()> {
-    let cfg = current(root, row)?;
-    let ws = root.join("workspaces").join(cfg.id.to_string());
-    let _lock = crate::store::lock(&ws)?;
-    require!(
-        !ws.join("machine.json").try_exists()?,
-        "Stop the guest before verification"
-    );
-    current(root, row)?;
-    require!(
-        bay_history::list(&ws)?
-            .iter()
-            .any(|p| p.id == point.id && p.manifest_sha256 == point.manifest_sha256),
-        "History changed; refresh before verification"
-    );
-    bay_history::verify(&ws, &point.id)?;
-    Ok(())
+fn verify(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
+    let _guard = crate::runtime::history_reader(ws)?;
+    current(root, row).map_err(|_| {
+        crate::Error::Refused("Workspace changed or unavailable. Refresh the list.".into())
+    })?;
+    Ok(point.verify_selected(ws)?)
 }
 
 fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String> {
@@ -941,9 +930,22 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             }
             KeyCode::Char('v') => {
                 draw(row, &points, at, filtered, " Verifying saved contents...")?;
-                message = match verify(root, row, &points[at]) {
+                message = match verify(root, row, &ws, &points[at]) {
                     Ok(()) => format!(" Verified checkpoint {}", points[at].id),
-                    Err(e) => format!(" Verification failed: {e}"),
+                    Err(crate::Error::Busy(_)) => {
+                        " Workspace busy. Stop or wait, then retry v.".into()
+                    }
+                    Err(crate::Error::History(bay_history::Error::Filesystem(
+                        rustix::io::Errno::AGAIN,
+                    ))) => " History busy. Wait, then retry v.".into(),
+                    Err(crate::Error::History(
+                        bay_history::Error::Expired(_) | bay_history::Error::Missing(_),
+                    )) => " Checkpoint unavailable. Press R to reload History.".into(),
+                    Err(crate::Error::History(bay_history::Error::Invalid(reason))) => {
+                        format!(" {reason}")
+                    }
+                    Err(crate::Error::Refused(reason)) => format!(" {reason}"),
+                    Err(_) => " Verification failed. Check with bay checkpoint verify.".into(),
                 };
             }
             _ => (),
