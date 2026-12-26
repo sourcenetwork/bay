@@ -182,12 +182,17 @@ impl Operation {
         root: &Path,
         ws: &Path,
         mode: store::DirectoryLock,
+        verify: Option<&Verify>,
     ) -> Result<(File, runtime::Locks)> {
         let registry = mode.acquire(root).map_err(|e| match e {
             Error::Busy(_) => self.registry_busy(),
             other => other,
         })?;
-        let guard = runtime::offline(ws).map_err(|e| match e {
+        let guard = match (self, verify) {
+            (Self::Verify, Some(opts)) if opts.key.is_none() => runtime::offline_history(ws),
+            _ => runtime::offline(ws),
+        }
+        .map_err(|e| match e {
             Error::Busy(path) if path == ws => self.busy("[workspace_busy] Workspace"),
             Error::Busy(_) => self.busy("[source_busy] Live source"),
             other => other,
@@ -200,7 +205,10 @@ impl Operation {
             let opts = Restore::try_parse_from(args)?;
             return actions::output(&opts.reviewed(root, ws, None)?);
         }
-        let (registry, _guard) = self.guards(root, ws, self.mode())?;
+        let verify = matches!(self, Self::Verify)
+            .then(|| Verify::try_parse_from(&args[1..]))
+            .transpose()?;
+        let (registry, _guard) = self.guards(root, ws, self.mode(), verify.as_ref())?;
         let cfg = config::load(root, ws)?;
         require!(
             !cfg.barrier.private_kernel() || matches!(self, Self::Verify),
@@ -214,7 +222,7 @@ impl Operation {
         };
         match self {
             Self::Verify => {
-                let opts = Verify::try_parse_from(&args[1..])?;
+                let opts = verify.expect("verification parsed before locking");
                 let custody = open(opts.key.as_deref(), opts.ancestry)?;
                 let managed = (opts.all && opts.include_session && custody.external)
                     .then(|| open(opts.managed_key.as_deref(), opts.ancestry))
@@ -288,7 +296,7 @@ impl Restore {
         } else {
             store::DirectoryLock::Exclusive
         };
-        let (registry, _guard) = Operation::Restore.guards(root, ws, mode)?;
+        let (registry, _guard) = Operation::Restore.guards(root, ws, mode, None)?;
         let cfg = config::load(root, ws)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;

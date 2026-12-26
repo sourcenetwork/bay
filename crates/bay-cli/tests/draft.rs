@@ -311,6 +311,10 @@ fn native_resume_failures_do_not_replace_or_disclose_the_selected_journal() {
 }
 
 fn managed_pi(f: &Fixture) -> (String, &'static str, std::path::PathBuf, String) {
+    pi_workspace(f, "--allow-exchange")
+}
+
+fn pi_workspace(f: &Fixture, access: &str) -> (String, &'static str, std::path::PathBuf, String) {
     let root = f._dir.path();
     fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
     let exe = root.join("program");
@@ -321,7 +325,7 @@ fn managed_pi(f: &Fixture) -> (String, &'static str, std::path::PathBuf, String)
         "--from",
         ".",
         "--quiesced",
-        "--allow-exchange",
+        access,
         "--entry",
         "pi",
         "--pi-binary",
@@ -342,6 +346,73 @@ fn managed_pi(f: &Fixture) -> (String, &'static str, std::path::PathBuf, String)
     fs::write(ws.join("home/excluded"), "not selected").unwrap();
     f.ok(&["entry", "select", id]);
     (uuid, id, journal, bytes)
+}
+
+#[test]
+fn managed_verification_after_live_loss_authenticates_only_saved_bytes() {
+    let mut f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    let (uuid, _, journal, _) = pi_workspace(&f, "--live");
+    let point = f.ok(&["checkpoint"]);
+    let key = f.root.join("session-keys").join(&uuid).join("key");
+    let backup = f._dir.path().join("backup");
+    fs::copy(&key, &backup).unwrap();
+    let external = [
+        "checkpoint",
+        "verify",
+        &point,
+        "--key",
+        backup.to_str().unwrap(),
+        "--id",
+        &uuid,
+    ];
+    f.ok(&external);
+    let lock = fs::File::open(&f.src).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let refused = f.run(&external);
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stderr).contains("[source_busy]")
+    );
+    f.ok(&[
+        "checkpoint",
+        "verify",
+        &point,
+        "--include-session",
+        "--id",
+        &uuid,
+    ]);
+    drop(lock);
+    fs::remove_file(&journal).unwrap();
+    let moved = f._dir.path().join("away");
+    fs::rename(&f.src, &moved).unwrap();
+    f.src = moved;
+    let check = |id: &str| {
+        f.json(&[
+            "checkpoint",
+            "verify",
+            id,
+            "--include-session",
+            "--id",
+            &uuid,
+        ])
+    };
+    assert_eq!(check(&point)["verified_sessions"], 1);
+    assert_eq!(check("--all")["verified_points"], 2);
+    f.bad(&external);
+    f.bad(&["restore", &point, "--session-only", "-n", "--id", &uuid]);
+    assert!(!journal.exists());
+    fs::remove_file(&key).unwrap();
+    fs::write(&key, [0; 32]).unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o400)).unwrap();
+    f.bad(&[
+        "checkpoint",
+        "verify",
+        &point,
+        "--include-session",
+        "--id",
+        &uuid,
+    ]);
 }
 
 #[test]
