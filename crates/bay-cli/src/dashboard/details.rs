@@ -641,7 +641,7 @@ pub(crate) fn pager(title: &str, content: &str) -> Result<()> {
     read_page(title, content, false).map(drop)
 }
 
-fn read_page(title: &str, content: &str, journal: bool) -> Result<bool> {
+pub(super) fn read_page(title: &str, content: &str, journal: bool) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;

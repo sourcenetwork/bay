@@ -11,7 +11,11 @@ pub(crate) enum Error {
     #[error(
         "Conversation ID occupied or reserved: {id}\nPreserve the journal, sidecars and recovered note.\n{guidance}\nAn occupied ID does not prove a complete import or file restore."
     )]
-    ImportOccupied { id: String, guidance: String },
+    ImportOccupied {
+        id: String,
+        guidance: String,
+        inspect: bool,
+    },
     #[error("{0}")]
     Io(#[from] io::Error),
     #[error(transparent)]

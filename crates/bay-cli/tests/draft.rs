@@ -473,6 +473,10 @@ fn entry_verification_reads_the_private_journal_without_touching_project_or_hist
     assert_eq!(status, f.json(&["entry", "status"]));
     assert_eq!(before, f.json(&["checkpoint", "list"]));
     f.bad(&["entry", "verify", id]);
+    let invalid = f.run(&["entry", "inspect", "../other"]);
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("lowercase conversation UUID"));
+    f.bad(&["entry", "inspect", "00000000-0000-4000-8000-000000000098"]);
     let note = ws.join("home/private-note");
     fs::File::create(&note)
         .unwrap()
@@ -481,6 +485,11 @@ fn entry_verification_reads_the_private_journal_without_touching_project_or_hist
     let result = f.run(&verify);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("16 MiB"));
+    let named = f.json(&["entry", "inspect", id]);
+    assert_eq!(named["private_notes"], false);
+    assert!(named["inventory"].get("private_note_bytes").is_none());
+    assert_eq!(named["inventory"]["transcript_bytes"], bytes.len());
+    assert_eq!(status, f.json(&["entry", "status"]));
     f.ok(&["entry", "reset"]);
     f.bad(&verify);
 }
@@ -496,6 +505,11 @@ fn entry_verification_respects_disabled_capture_and_unsupported_entries() {
     let result = f.run(&["entry", "verify"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("capture disabled"));
+    let denied = f.run(&["entry", "inspect", "00000000-0000-4000-8000-000000000098"]);
+    assert!(
+        !denied.status.success()
+            && String::from_utf8_lossy(&denied.stderr).contains("capture disabled")
+    );
     f.ok(&["enroll", "plain", "--empty", "--yes"]);
     f.bad(&["entry", "verify", "--id", "plain"]);
 }
@@ -6324,6 +6338,16 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     let duplicate = f.run(&[&restore[..], &["-n"]].concat());
     assert!(!duplicate.status.success() && duplicate.stdout.is_empty());
     assert!(String::from_utf8_lossy(&duplicate.stderr).contains(recovered));
+    let advice = String::from_utf8(duplicate.stderr).unwrap();
+    let inspect = advice
+        .lines()
+        .find_map(|line| line.strip_prefix("Inspect: bay "))
+        .unwrap();
+    let report = f.json(&inspect.split_whitespace().collect::<Vec<_>>());
+    assert_eq!(report["id"], recovered);
+    assert_eq!(report["saved"], false);
+    assert!(!report.to_string().contains("private-updated"));
+    assert_eq!(f.json(&["entry", "status"])["pi"], selected);
     let raw = read(
         &fs::read_dir(&history)
             .unwrap()

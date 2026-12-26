@@ -168,6 +168,29 @@ fn verify(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     Ok(point.verify_selected(ws)?)
 }
 
+fn inspect_occupied(root: &Path, row: &Value, ws: &Path, id: &str) -> Result<()> {
+    let read = || -> Result<Value> {
+        let _guard = crate::runtime::inspect_stopped(ws)?;
+        let cfg = current(root, row)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        crate::actions::inspect_entry(ws, &cfg, id)
+    };
+    let content = match read() {
+        Ok(report) => format!(
+            "Journal: {id}\nRecorded stop reason: {}\nSelection unchanged. Notes and files not checked.\nNot proof of an exact import.\n\n{}",
+            report["recorded_stop_reason"].as_str().unwrap_or("unknown"),
+            serde_json::to_string_pretty(&report["inventory"])?
+        ),
+        Err(_) => {
+            "Journal unavailable. Preserve existing data and check the stopped Bay before retrying."
+                .into()
+        }
+    };
+    pager("Restore / Existing journal", &content)
+}
+
 fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String> {
     let _lock = crate::store::lock(ws)?;
     let cfg = current(root, row)?;
@@ -829,8 +852,18 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     };
                     message = match result {
                         Ok(status) => status,
-                        Err(e @ crate::Error::ImportOccupied { .. }) => {
-                            pager("Restore / Occupied ID", &e.to_string())?;
+                        Err(
+                            ref e @ crate::Error::ImportOccupied {
+                                ref id, inspect, ..
+                            },
+                        ) => {
+                            if super::details::read_page(
+                                "Restore / Occupied ID",
+                                &e.to_string(),
+                                inspect,
+                            )? {
+                                inspect_occupied(root, row, &ws, id)?;
+                            }
                             " Import refused: check the existing conversation".into()
                         }
                         Err(e) => format!(" Restore failed: {e}"),

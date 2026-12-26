@@ -132,6 +132,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status|reset|select UUID      manage native conversation or exec receipt
   bay entry verify                        check selected OMP/Pi package without saving
+  bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
   bay policy audit [--unknown | --capacity]  broker decisions or journal space

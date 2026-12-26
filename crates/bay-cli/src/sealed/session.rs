@@ -801,17 +801,27 @@ impl Custody<'_> {
             .as_ref()
             .is_some_and(|review| review.changes.before_sha256 != review.changes.after_sha256);
         let import_error = |error| match error {
-            bay_entry::Error::Collision => Error::ImportOccupied {
-                id: new_id.clone(),
-                guidance: if cfg.barrier.private_kernel() {
-                    format!(
-                        "Guest selection: {}. Inspect the guest journal before retrying.",
-                        current.as_deref().unwrap_or("none")
-                    )
+            bay_entry::Error::Collision => {
+                let inspect = cfg.checkpoints.include_session
+                    && cfg.entry.kind == kind
+                    && cfg.entry.path().is_ok_and(|path| path == cwd);
+                let mut guidance = if cfg.barrier.private_kernel() {
+                    format!("Guest selection: {}", current.as_deref().unwrap_or("none"))
                 } else {
                     format!("Check selection: bay entry status --id {}", cfg.id)
-                },
-            },
+                };
+                if inspect {
+                    guidance.push_str(&format!(
+                        "\nInspect: bay entry inspect {new_id} --id {}",
+                        cfg.id
+                    ));
+                }
+                Error::ImportOccupied {
+                    id: new_id.clone(),
+                    guidance,
+                    inspect,
+                }
+            }
             other => Error::Session(other),
         };
         let Some(approval) = &opts.review.confirm else {

@@ -779,6 +779,10 @@ def mixed_history(bay, base, env, run):
         assert b'Fresh conversation' not in duplicate and b'Y confirm' not in duplicate
         assert b'private-' not in duplicate
         assert next(sessions.rglob('*.jsonl')).stem.split('_')[-1].encode() in duplicate
+        assert b'J journal' in duplicate and b'bay entry inspect' in duplicate
+        existing = ui.step(b'J', b'Restore / Existing journal', b'Recorded stop reason: error',
+                           b'Selection unchanged', BACK)
+        assert b'private-' not in existing and b'Y confirm' not in existing
         ui.step(ESC, b'Import refused')
         assert len(list(sessions.rglob('*.jsonl'))) == 1
         receipts = run('checkpoint', 'receipts', '--id', ident)

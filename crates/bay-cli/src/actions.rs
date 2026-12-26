@@ -1106,17 +1106,30 @@ pub(crate) fn conversation_issue(
     }
 }
 
-// Rehearse only the native package, without a project walk, key creation,
-// retention preview, or mutation of the active session breadcrumb.
+pub(crate) fn inspect_entry(ws: &Path, cfg: &Config, id: &str) -> Result<serde_json::Value> {
+    entry_package(ws, cfg, Journal::Named(id))
+}
+
 pub(crate) fn verify_entry(
     ws: &Path,
     cfg: &Config,
     expected: Option<&str>,
 ) -> Result<serde_json::Value> {
+    entry_package(ws, cfg, Journal::Current(expected))
+}
+
+enum Journal<'a> {
+    Current(Option<&'a str>),
+    Named(&'a str),
+}
+
+// Rehearse only the native package, without a project walk, key creation,
+// retention preview, or mutation of the active session breadcrumb.
+fn entry_package(ws: &Path, cfg: &Config, journal: Journal<'_>) -> Result<serde_json::Value> {
     let kind = &cfg.entry.kind;
     require!(
         matches!(kind.as_str(), "omp" | "pi"),
-        "entry verify requires a managed OMP or Pi entry"
+        "journal inspection requires a managed OMP or Pi entry"
     );
     require!(
         cfg.checkpoints.include_session,
@@ -1124,6 +1137,10 @@ pub(crate) fn verify_entry(
     );
     let redacted = |error: bay_entry::Error| {
         let message = match error {
+            bay_entry::Error::Id => "Expected a lowercase conversation UUID.",
+            bay_entry::Error::Missing if matches!(journal, Journal::Named(_)) => {
+                "No journal found for this ID. Preserve any notes or sidecars; do not assume the import completed."
+            }
             bay_entry::Error::UnsupportedHistory | bay_entry::Error::Snapshot => {
                 "Unsupported or incomplete conversation records. Preserve the journal and review recovery options."
             }
@@ -1135,24 +1152,42 @@ pub(crate) fn verify_entry(
         };
         Error::Refused(message.into())
     };
-    let selected =
-        automatic::selected_snapshot(ws, cfg, expected).map_err(|error| match error {
-            Error::Session(issue) => redacted(issue),
-            other => other,
-        })?;
-    let Some((id, data)) = selected else {
-        return Err(Error::Refused(
-            "No saved conversation to verify. Inspect bay entry status.".into(),
-        ));
+    let cwd = cfg.entry.path()?;
+    let (id, data, notes) = match journal {
+        Journal::Current(expected) => {
+            let selected =
+                automatic::selected_snapshot(ws, cfg, expected).map_err(|error| match error {
+                    Error::Session(issue) => redacted(issue),
+                    other => other,
+                })?;
+            let (id, data) = selected.ok_or_else(|| {
+                Error::Refused("No saved conversation to verify. Inspect bay entry status.".into())
+            })?;
+            (id, data, cfg.checkpoints.include_private_notes)
+        }
+        Journal::Named(id) => {
+            // An imported journal is not the current conversation. Neither
+            // the live note nor an orphan note proves what was imported.
+            let data = bay_entry::snapshot_with_options(
+                ws,
+                kind,
+                id,
+                &cwd,
+                cfg.checkpoints.include_attachments,
+                false,
+            )
+            .map_err(redacted)?;
+            (id.to_owned(), data, false)
+        }
     };
     let (inventory, recorded_stop_reason) =
-        bay_entry::snapshot_inspection(&data, kind, &cfg.entry.path()?).map_err(redacted)?;
+        bay_entry::snapshot_inspection(&data, kind, &cwd).map_err(redacted)?;
     Ok(serde_json::json!({
         "workspace":cfg.id, "generation":cfg.generation, "adapter":kind, "id":id,
         "verified":"conversation_package", "inventory":inventory,
         "recorded_stop_reason":recorded_stop_reason,
         "attachments":cfg.checkpoints.include_attachments,
-        "private_notes":cfg.checkpoints.include_private_notes,
+        "private_notes":notes,
         "saved":false
     }))
 }
@@ -1229,6 +1264,9 @@ pub(crate) fn stopped_at(
         "kit" => return crate::kit::export(root, ws, &cfg, rest),
         "remap" => return crate::portable::remap(root, ws, &cfg, rest),
         "exchange" => return crate::migration::exchange(ws, &cfg, rest),
+        "entry" if matches!(rest,[op,_] if op=="inspect") => {
+            return output(&inspect_entry(ws, &cfg, &rest[1])?);
+        }
         "entry" if cfg.barrier.private_kernel() => {
             require!(
                 matches!(rest, [op] if op == "status"),
@@ -1287,7 +1325,7 @@ pub(crate) fn stopped_at(
             }
             _ => {
                 return Err(Error::Refused(
-                    "entry status | verify | reset | select UUID (OMP or Pi)".into(),
+                    "entry status | verify | inspect UUID | reset | select UUID (OMP or Pi)".into(),
                 ));
             }
         },

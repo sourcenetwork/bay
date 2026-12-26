@@ -572,6 +572,9 @@ def draft_entry(lab, key, image, agent):
             require(denied.returncode and not denied.stdout and result['imported'] in denied.stderr
                     and 'Guest selection: ' + record['ID'] in denied.stderr
                     and 'bay entry status' not in denied.stderr, 'incorrect guest collision guidance')
+        inspected = json.loads(lab.bay('entry', 'inspect', result['imported'], '--id', ident).stdout)
+        require(inspected['id'] == result['imported'] and not inspected['private_notes']
+                and not inspected['saved'], 'wrong cold guest journal inspected')
         require(json.loads((ws / 'home/.bay/terminal.json').read_text()) == record,
                 'duplicate import changed guest selection')
         session = record['ID']
