@@ -7,7 +7,7 @@ use crate::{
 use std::{
     fs::File,
     io::{self, Write},
-    os::{fd::AsRawFd, unix::net::UnixStream},
+    os::unix::net::UnixStream,
     path::Path,
     process::Child,
     time::{Duration, Instant},
@@ -28,35 +28,15 @@ pub(crate) struct Shell {
     pub stream: Option<UnixStream>,
 }
 impl Shell {
-    pub fn pump(&mut self) -> Result<bool> {
-        use io::Read;
-        let mut buf = [0; 8192];
-        match self.master.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                self.screen.process(&buf[..n]);
-                if self
-                    .stream
-                    .as_mut()
-                    .is_some_and(|s| s.write_all(&buf[..n]).is_err())
-                {
-                    self.stream = None
-                }
-            }
-            Err(e)
-                if e.kind() != io::ErrorKind::WouldBlock && e.raw_os_error() != Some(libc::EIO) =>
-            {
-                return Err(e.into());
-            }
-            _ => (),
-        }
-        if let Some(stream) = &mut self.stream {
-            if terminal::ready(stream.as_raw_fd(), -1, 0)?.0
-                && terminal::forward(stream, &mut self.master, &mut self.screen).is_err()
-            {
-                self.stream = None;
-            }
-        }
-        Ok(self.child.try_wait()?.is_some())
+    pub fn pump(&mut self, delivery: &mut terminal::Delivery) -> Result<bool> {
+        let exited = self.child.try_wait()?.is_some();
+        Ok(terminal::pump(
+            &mut self.master,
+            &mut self.screen,
+            &mut self.stream,
+            None,
+            delivery,
+        )? && exited)
     }
 }
 

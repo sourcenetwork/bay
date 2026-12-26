@@ -1010,45 +1010,21 @@ impl Run<'_> {
         }
         Ok(false)
     }
-    fn pump(&mut self) -> Result<bool> {
+    fn pump(&mut self, delivery: &mut terminal::Delivery) -> Result<()> {
         let Some((master, child)) = &mut self.job else {
-            return Ok(false);
+            return Ok(());
         };
-        let mut buf = [0u8; 8192];
-        loop {
-            match master.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    self.screen.process(&buf[..n]);
-                    if self
-                        .writer
-                        .as_mut()
-                        .is_some_and(|s| s.write_all(&buf[..n]).is_err())
-                    {
-                        self.writer = None;
-                    }
-                    self.watchers.retain_mut(|s| s.write_all(&buf[..n]).is_ok());
-                    if n == buf.len() {
-                        break;
-                    }
-                }
-                Err(e)
-                    if e.kind() == io::ErrorKind::WouldBlock
-                        || e.raw_os_error() == Some(libc::EIO) =>
-                {
-                    break;
-                }
-                Err(e) => return Err(e.into()),
-            }
+        let exit = child.try_wait()?;
+        if !terminal::pump(
+            master,
+            &mut self.screen,
+            &mut self.writer,
+            Some(&mut self.watchers),
+            delivery,
+        )? {
+            return Ok(());
         }
-        if let Some(writer) = &mut self.writer {
-            if terminal::ready(writer.as_raw_fd(), -1, 0)?.0
-                && terminal::forward(writer, master, &mut self.screen).is_err()
-            {
-                self.writer = None;
-            }
-        }
-        if let Some(exit) = child.try_wait()? {
+        if let Some(exit) = exit {
             if self.one_shot {
                 let entry = &self.cfg.entry;
                 if let Err(e) = bay_entry::record_exit(self.ws, &entry.argv, &entry.path()?, exit) {
@@ -1060,7 +1036,7 @@ impl Run<'_> {
             self.writer = None;
             self.watchers.clear();
         }
-        Ok(false)
+        Ok(())
     }
     // Sleep on every client and PTY, not just the primary's output.
     // Bound child reaping and lifecycle housekeeping even without an I/O event.
@@ -1113,8 +1089,9 @@ impl Run<'_> {
             } else {
                 0
             };
-            self.pump()?;
-            if self.maintain(&listener)? {
+            let mut delivery = terminal::Delivery::default();
+            self.pump(&mut delivery)?;
+            if self.maintain(&listener, &mut delivery)? {
                 break;
             }
             if accept {
@@ -1143,7 +1120,10 @@ impl Run<'_> {
                 }
                 // Frequent status observations must not indefinitely postpone
                 // shutdown. Pending work still wins over the empty deadline.
-                if self.job.is_none() && self.shells.is_empty() && self.maintain(&listener)? {
+                if self.job.is_none()
+                    && self.shells.is_empty()
+                    && self.maintain(&listener, &mut delivery)?
+                {
                     break;
                 }
             }

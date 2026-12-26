@@ -240,6 +240,8 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 | Open separate shell | A different prompt with the same writable files and routes. Use `bay terminals` then `bay attach SHELL_UUID` to return. |
 | Cancel | No change. |
 
+**If a terminal stops reading:** a busy Process, Container or gVisor session can disconnect that terminal without ending the job. Live output shares one 250 ms wait allowance across blocked recipients per supervisor pass. A disconnected viewer loses its scrollback; reconnect to see the current screen. Check `bay terminals` before opening a second shell. Rejoin the primary with `bay` or an existing extra shell with `bay attach SHELL_UUID`. Check what ran before typing a command again.
+
 Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Use Page Down to read each page of long help. Enter can activate a choice only on its last page. Page Up goes back. Resizing, pasting or losing focus resets the choice to Cancel. Escape cancels.
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.

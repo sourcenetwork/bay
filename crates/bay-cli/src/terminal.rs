@@ -11,7 +11,7 @@ use std::{
         unix::{net::UnixStream, process::CommandExt},
     },
     process::{Child, Command},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn size((cols, rows): (u16, u16)) -> libc::winsize {
@@ -96,6 +96,146 @@ pub(crate) fn wait(fds: &mut [libc::pollfd], millis: i32) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// All recipients of one pump share a single wait allowance. A stalled
+/// viewer must not multiply the supervisor's Stop latency by the fan-out.
+#[derive(Default)]
+pub(crate) struct Delivery {
+    deadline: Option<Instant>,
+}
+
+impl Delivery {
+    fn send(&mut self, stream: &UnixStream, mut data: &[u8]) -> bool {
+        use rustix::net::{SendFlags, send};
+        while !data.is_empty() {
+            match send(stream, data, SendFlags::DONTWAIT | SendFlags::NOSIGNAL) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    data = &data[n..];
+                    continue;
+                }
+                Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => (),
+                Err(_) => return false,
+            }
+            let end = *self
+                .deadline
+                .get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let mut fd = libc::pollfd {
+                fd: stream.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            if wait(
+                std::slice::from_mut(&mut fd),
+                remaining.as_millis().max(1) as i32,
+            )
+            .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Yield even on continuous short reads. Don't retire an exited child
+/// until the PTY's final output has been read.
+pub(crate) fn pump(
+    master: &mut File,
+    screen: &mut Screen,
+    writer: &mut Option<UnixStream>,
+    mut viewers: Option<&mut Vec<UnixStream>>,
+    delivery: &mut Delivery,
+) -> Result<bool> {
+    // In particular, deliver a queued interrupt before a full output
+    // buffer can retire its writer. Never take input from a viewer.
+    if let Some(stream) = writer {
+        if ready(stream.as_raw_fd(), -1, 0)?.0 && forward(stream, master, screen).is_err() {
+            *writer = None;
+        }
+    }
+    let mut buf = [0; 8192];
+    let mut drained = false;
+    for _ in 0..16 {
+        match master.read(&mut buf) {
+            Ok(0) => {
+                drained = true;
+                break;
+            }
+            Ok(n) => {
+                screen.process(&buf[..n]);
+                if let Some(stream) = writer {
+                    if !delivery.send(stream, &buf[..n]) {
+                        // A resize or preceding keystroke may have queued
+                        // ahead of Ctrl-C, even during the delivery wait.
+                        // This lease is retiring: never wait for a partial frame.
+                        if stream.set_nonblocking(true).is_ok() {
+                            let _ = drain_input(stream, master, screen);
+                        }
+                        *writer = None;
+                    }
+                }
+                if let Some(watchers) = &mut viewers {
+                    watchers.retain(|s| delivery.send(s, &buf[..n]));
+                }
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock || e.raw_os_error() == Some(libc::EIO) =>
+            {
+                drained = true;
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(drained)
+}
+
+#[test]
+fn queued_interrupt_precedes_eviction_even_after_a_stalled_viewer() {
+    use std::os::fd::OwnedFd;
+    let (reader, _blocked) = UnixStream::pair().unwrap();
+    let (server, mut client) = UnixStream::pair().unwrap();
+    for s in [&reader, &server] {
+        rustix::net::sockopt::set_socket_send_buffer_size(s, 12288).unwrap();
+    }
+    let mut delivery = Delivery::default();
+    let output = [b'x'; 32768];
+    assert!(!delivery.send(&reader, &output));
+    let (pty, mut job) = UnixStream::pair().unwrap();
+    pty.set_nonblocking(true).unwrap();
+    job.set_nonblocking(true).unwrap();
+    job.write_all(&output).unwrap();
+    let mut master = File::from(OwnedFd::from(pty));
+    client
+        .write_all(&[1, 0, 0, 0, 1, b'x', 1, 0, 0, 0, 1, 3, 1, 0, 0, 0, 2, b'y'])
+        .unwrap();
+    let mut writer = Some(server);
+    pump(
+        &mut master,
+        &mut Screen::default(),
+        &mut writer,
+        None,
+        &mut delivery,
+    )
+    .unwrap();
+    assert!(writer.is_none());
+    let mut interrupt = [0; 2];
+    job.read_exact(&mut interrupt).unwrap();
+    assert_eq!(interrupt, [b'x', 3]);
+    assert_eq!(
+        job.read(&mut interrupt).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    let mut received = Vec::new();
+    client.read_to_end(&mut received).unwrap();
+    assert!((16384..output.len()).contains(&received.len()));
 }
 
 struct Raw;

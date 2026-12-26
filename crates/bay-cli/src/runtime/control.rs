@@ -191,7 +191,11 @@ impl Run<'_> {
         Ok(())
     }
 
-    pub(super) fn maintain(&mut self, listener: &std::os::unix::net::UnixListener) -> Result<bool> {
+    pub(super) fn maintain(
+        &mut self,
+        listener: &std::os::unix::net::UnixListener,
+        delivery: &mut terminal::Delivery,
+    ) -> Result<bool> {
         self.watchers
             .retain(|s| matches!(terminal::ready(s.as_raw_fd(), -1, 0), Ok((false, _))));
         if self.pending.as_ref().is_some_and(|p| {
@@ -205,7 +209,7 @@ impl Run<'_> {
         }
         let mut index = 0;
         while index < self.shells.len() {
-            if self.shells[index].pump()? {
+            if self.shells[index].pump(delivery)? {
                 self.shells.swap_remove(index);
             } else {
                 index += 1;
