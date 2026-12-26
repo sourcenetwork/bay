@@ -149,16 +149,63 @@ pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
 }
 
 pub(crate) fn offline(ws: &Path) -> Result<Locks> {
-    offline_guard(ws, false)
+    offline_guard(ws, false, bay_history::reconcile)
 }
 
 /// Committed history does not depend on the current Live directory. Pending
 /// recovery still needs the ordinary exclusive source lock and binding check.
 pub(crate) fn offline_history(ws: &Path) -> Result<Locks> {
-    offline_guard(ws, true)
+    offline_guard(ws, true, bay_history::reconcile)
 }
 
-fn offline_guard(ws: &Path, saved_only: bool) -> Result<Locks> {
+fn offline_config(ws: &Path) -> Result<Config> {
+    let cfg = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
+    require!(
+        cfg.workspace.original().is_some() == ws.join("original.json").try_exists()?,
+        "workspace binding disagrees with Live authority"
+    );
+    Ok(cfg)
+}
+
+/// Only settled, saved data can be verified under a shared workspace lease.
+/// Never upgrade in place: a repair needs fresh checks under exclusive custody.
+pub(crate) fn verification(ws: &Path, external_key: bool) -> Result<Locks> {
+    if external_key {
+        return offline_guard(ws, false, bay_history::try_reconcile);
+    }
+    let workspace = store::DirectoryLock::Shared.acquire(ws)?;
+    for marker in [
+        "scope",
+        "control.sock",
+        "machine.json",
+        "migrating",
+        "updating",
+        "history/restore-stage",
+    ] {
+        if crate::workspace::present(&ws.join(marker))? {
+            drop(workspace);
+            return offline_guard(ws, true, bay_history::try_reconcile);
+        }
+    }
+    match bay_history::index_summary(ws) {
+        Ok(index) if !index.interrupted => {
+            offline_config(ws)?;
+            Ok(Locks {
+                workspace,
+                _original: None,
+            })
+        }
+        Err(e @ bay_history::Error::Filesystem(rustix::io::Errno::AGAIN)) => Err(e.into()),
+        _ => {
+            drop(workspace);
+            offline_guard(ws, true, bay_history::try_reconcile)
+        }
+    }
+}
+
+type Reconcile = fn(&Path) -> bay_history::Result<()>;
+
+fn offline_guard(ws: &Path, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
     let lock = store::lock(ws)?;
     Scope::reconcile(ws)?;
     crate::migration::recover(ws)?;
@@ -171,12 +218,8 @@ fn offline_guard(ws: &Path, saved_only: bool) -> Result<Locks> {
     if socket.try_exists()? {
         fs::remove_file(socket)?;
     }
-    let cfg = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
+    let cfg = offline_config(ws)?;
     let original = cfg.workspace.original();
-    require!(
-        original.is_some() == ws.join("original.json").try_exists()?,
-        "workspace binding disagrees with Live authority"
-    );
     if saved_only
         && original.is_some()
         && bay_history::index_summary(ws).is_ok_and(|s| !s.interrupted)
@@ -187,7 +230,7 @@ fn offline_guard(ws: &Path, saved_only: bool) -> Result<Locks> {
         });
     }
     let host = original.map(store::lock_directory).transpose()?;
-    bay_history::reconcile(ws)?;
+    reconcile(ws)?;
     if let Some(path) = original {
         bay_history::original_directory(ws, path)?;
     }

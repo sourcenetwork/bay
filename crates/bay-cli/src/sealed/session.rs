@@ -180,12 +180,15 @@ impl Operation {
             other => other,
         })?;
         let guard = match (self, verify) {
-            (Self::Verify, Some(opts)) if opts.key.is_none() => runtime::offline_history(ws),
+            (Self::Verify, Some(opts)) => runtime::verification(ws, opts.key.is_some()),
             _ => runtime::offline(ws),
         }
         .map_err(|e| match e {
             Error::Busy(path) if path == ws => self.busy("[workspace_busy] Workspace"),
             Error::Busy(_) => self.busy("[source_busy] Live source"),
+            Error::History(bay_history::Error::Filesystem(rustix::io::Errno::AGAIN)) => {
+                self.busy("[history_busy] Checkpoint history")
+            }
             other => other,
         })?;
         Ok((registry, guard))

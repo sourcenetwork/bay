@@ -221,6 +221,56 @@ fn private_imports_share_registry_but_exclude_competing_workspace_writers() {
 }
 
 #[test]
+fn settled_checks_share_one_workspace_but_recovery_requires_exclusive_custody() {
+    let lab = Lab::new();
+    let (id, _) = lab.enroll("amber");
+    let ws = lab.root.join("workspaces").join(id);
+    let history = ws.join("history");
+    let marker = history.join("capture");
+    let reader = hold(&ws, FlockOperation::NonBlockingLockShared);
+    let index = hold(&history, FlockOperation::NonBlockingLockShared);
+    let files = &["checkpoint", "verify", "--all"][..];
+    let start = Barrier::new(3);
+    thread::scope(|scope| {
+        for args in [files, VERIFY, VERIFY] {
+            let (lab, start) = (&lab, &start);
+            scope.spawn(move || {
+                start.wait();
+                let result: Value = serde_json::from_str(&lab.ok(args)).unwrap();
+                assert_eq!(result["verified_points"], 2);
+                assert_eq!(
+                    result.get("verified_sessions").and_then(Value::as_u64),
+                    (args == VERIFY).then_some(1)
+                );
+            });
+        }
+    });
+    fs::write(&marker, b"").unwrap();
+    assert!(lab.refused(VERIFY).contains("[workspace_busy]"));
+    assert!(marker.exists());
+    drop(reader);
+    assert!(lab.refused(files).contains("[history_busy]"));
+    assert!(
+        lab.refused(&["checkpoint", "verify", "--all", "--key=/not-opened"])
+            .contains("[history_busy]")
+    );
+    assert!(marker.exists());
+    drop(index);
+    let writer = hold(&history, FlockOperation::NonBlockingLockExclusive);
+    for args in [files, VERIFY] {
+        let error = lab.refused(args);
+        assert!(
+            error.contains("[history_busy]") && error.contains("[retry=read]"),
+            "{error}"
+        );
+    }
+    assert!(marker.exists());
+    drop(writer);
+    lab.ok(VERIFY);
+    assert!(!marker.exists());
+}
+
+#[test]
 fn writer_contention_is_not_a_verification_result() {
     let lab = Lab::new();
     let (id, _) = lab.enroll("amber");
@@ -248,10 +298,8 @@ fn writer_contention_is_not_a_verification_result() {
         assert!(!error.contains(lab.root.to_str().unwrap()));
     }
     drop(writer);
-    let workspace = hold(
-        &lab.root.join("workspaces").join(&id),
-        FlockOperation::NonBlockingLockShared,
-    );
+    let ws = lab.root.join("workspaces").join(&id);
+    let workspace = hold(&ws, FlockOperation::NonBlockingLockExclusive);
     for args in [
         VERIFY,
         &["checkpoint", "verify", "origin"],

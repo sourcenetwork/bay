@@ -637,6 +637,13 @@ where
     Ok((points, sessions))
 }
 
+/// Recover under exclusive workspace custody without queuing behind a
+/// concurrent history reader. Ordinary writer admission uses `reconcile`.
+pub fn try_reconcile(ws: &Path) -> Result<()> {
+    Store::open(ws, FlockOperation::NonBlockingLockExclusive)?;
+    Ok(())
+}
+
 impl Store {
     pub fn create(ws: &Path, dir: &Path) -> Result<Self> {
         let state = State::new(workspace_id(ws)?);
@@ -657,7 +664,10 @@ impl Store {
     }
 
     fn open(ws: &Path, mode: FlockOperation) -> Result<Self> {
-        let write = matches!(mode, FlockOperation::LockExclusive);
+        let write = matches!(
+            mode,
+            FlockOperation::LockExclusive | FlockOperation::NonBlockingLockExclusive
+        );
         let workspace = workspace_id(ws)?;
         let dir = ws.join("history");
         let lock = disk::private_dir(&dir)?;
