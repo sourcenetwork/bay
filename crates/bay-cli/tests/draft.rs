@@ -5197,6 +5197,7 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let ws = f.enroll();
     let recovery = || f.json(&["resources", "--recovery", "--json"]);
     assert_eq!(recovery()["last_verified_export"]["state"], "not_recorded");
+    assert!(recovery()["index_matches_export"].is_null());
     f.ok(&["keygen", "../key"]);
     let args = [
         "export",
@@ -5212,6 +5213,7 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     let status = recovery();
     assert_eq!(status["terminals"]["occupancy"]["state"], "stopped");
     assert_eq!(status["last_verified_export"]["state"], "recorded");
+    assert_eq!(status["index_matches_export"], true);
     assert_eq!(
         status["last_verified_export"]["workspace_id"],
         status["terminals"]["workspace_id"]
@@ -5235,14 +5237,29 @@ fn verified_export_records_history_not_a_promise_of_availability() {
     assert!(!base.join("delta").exists());
     fs::remove_file(base.join("first.bay")).unwrap();
     fs::write(ws.join("project/hello"), "new work").unwrap();
+    assert_eq!(recovery()["index_matches_export"], true);
+    assert!(
+        f.ok(&["resources", "--recovery"])
+            .contains("Working files not compared")
+    );
     let saved = f.ok(&["checkpoint"]);
     let later = recovery();
     assert_eq!(later["checkpoint_index"]["latest_retained"], saved);
+    assert_eq!(later["index_matches_export"], false);
     assert_eq!(
         later["last_verified_export"],
         status["last_verified_export"]
     );
     let marker = ws.join("last-export.json");
+    let mut legacy = receipt.clone();
+    legacy.as_object_mut().unwrap().remove("index_sha256");
+    fs::write(&marker, legacy.to_string()).unwrap();
+    assert_eq!(recovery()["last_verified_export"]["state"], "unavailable");
+    legacy["schema"] = 1.into();
+    fs::write(&marker, legacy.to_string()).unwrap();
+    let old = recovery();
+    assert_eq!(old["last_verified_export"]["state"], "recorded");
+    assert!(old["index_matches_export"].is_null());
     let mut bad = receipt;
     bad["workspace_id"] = serde_json::json!("00000000-0000-4000-8000-000000000001");
     fs::write(&marker, bad.to_string()).unwrap();

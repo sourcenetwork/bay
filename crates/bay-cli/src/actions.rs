@@ -1445,7 +1445,12 @@ pub(crate) fn stopped_at(
             );
             // Import authenticates the archive, not the history it contains.
             // Reject a damaged rolling save before publishing an unusable kit.
-            bay_history::verify_all(ws)?;
+            let verified_index = if verify {
+                Some(bay_history::verified_index(ws)?)
+            } else {
+                bay_history::verify_all(ws)?;
+                None
+            };
             bay_profiles::verify_pins(ws, &cfg.pins)?;
             let mut published = if let Some(original) = cfg.workspace.original() {
                 require!(
@@ -1465,10 +1470,10 @@ pub(crate) fn stopped_at(
             } else {
                 bay_transfer::export(ws, &path, &dest)?
             };
-            if verify {
+            if let Some(index) = verified_index {
                 let digest = published.authenticate(&path, &dest, cfg.id).map_err(|_| Error::Refused(
                     "Archive published but verification failed. Check the archive with bay verify before relying on it.".into()))?;
-                crate::resource_view::recovery::record(ws, &cfg, digest).map_err(|_| Error::Refused(
+                crate::resource_view::recovery::record(ws, &cfg, digest,index).map_err(|_| Error::Refused(
                     "Archive published and verified but recording the local receipt failed. Use bay verify --receipt.".into()))?;
             }
         }

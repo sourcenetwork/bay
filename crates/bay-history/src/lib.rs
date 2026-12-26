@@ -272,6 +272,7 @@ pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
 
 /// Committed index only. Not evidence that the saved objects still verify.
 pub struct IndexSummary {
+    pub index_sha256: String,
     pub latest: String,
     /// Older events have no coverage bit. Never guess from an operation ID.
     pub latest_session: Option<bool>,
@@ -303,12 +304,15 @@ pub fn verified_points(ws: &Path) -> Result<Vec<Point>> {
     store.verified_points()
 }
 
+/// Return the exact committed index digest under the same read lease as
+/// file and receipt verification. Callers must still fence workspace writes.
+pub fn verified_index(ws: &Path) -> Result<String> {
+    Store::verified_index(ws)
+}
+
 /// Verify without materializing a second copy of the timeline for count-only callers.
 pub fn verify_all(ws: &Path) -> Result<usize> {
-    let store = Store::read(ws)?;
-    let count = store.verify_retained()?;
-    store.verify_receipts()?;
-    Ok(count)
+    Store::read(ws)?.verify_retained()
 }
 
 pub fn verify(ws: &Path, id: &str) -> Result<()> {

@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LAST: &str = "last-export.json";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     schema: u8,
@@ -15,11 +15,19 @@ struct Receipt {
     generation: u64,
     verified_unix_seconds: u64,
     backup_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index_sha256: Option<String>,
 }
 
-pub(crate) fn record(ws: &Path, cfg: &Config, digest: String) -> Result<()> {
+pub(crate) fn record(ws: &Path, cfg: &Config, digest: String, index: String) -> Result<()> {
+    let current = bay_history::index_summary(ws)?;
+    require!(
+        !current.interrupted && current.index_sha256 == index,
+        "checkpoint index changed during export"
+    );
     let receipt = Receipt {
-        schema: 1,
+        schema: 2,
+        index_sha256: Some(index),
         workspace_id: cfg.id,
         generation: cfg.generation,
         verified_unix_seconds: SystemTime::now()
@@ -32,7 +40,7 @@ pub(crate) fn record(ws: &Path, cfg: &Config, digest: String) -> Result<()> {
     crate::actions::output(&receipt)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Export {
     NotRecorded,
@@ -51,13 +59,14 @@ impl Export {
         };
         match serde_json::from_str::<Receipt>(&text) {
             Ok(r)
-                if r.schema == 1
-                    && r.workspace_id == cfg.id
+                if r.workspace_id == cfg.id
                     && (1..=cfg.generation).contains(&r.generation)
-                    && r.backup_sha256.len() == 64
-                    && r.backup_sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) =>
+                    && bay_core::valid_digest(&r.backup_sha256)
+                    && match (r.schema, r.index_sha256.as_deref()) {
+                        (1, None) => true,
+                        (2, Some(digest)) => bay_core::valid_digest(digest),
+                        _ => false,
+                    } =>
             {
                 Self::Recorded(r)
             }
@@ -80,12 +89,29 @@ pub(super) struct Recovery {
     terminals: Observation,
     checkpoint_index: Option<Index>,
     last_verified_export: Export,
+    index_matches_export: Option<bool>,
 }
 
 impl Recovery {
     pub(super) fn read(ws: &Path, cfg: &Config) -> Result<Self> {
         super::current(ws, cfg)?;
-        let checkpoint_index = bay_history::index_summary(ws).ok().map(|s| Index {
+        // Exports and retention edits do not advance the config generation.
+        // Never match an old receipt against an index observed after a new export.
+        let before = Export::read(ws, cfg);
+        let summary = bay_history::index_summary(ws).ok();
+        let last_verified_export = Export::read(ws, cfg);
+        let index_matches_export = match (&last_verified_export, &summary) {
+            (Export::Recorded(receipt), Some(index))
+                if !index.interrupted && before == last_verified_export =>
+            {
+                receipt
+                    .index_sha256
+                    .as_ref()
+                    .map(|digest| digest == &index.index_sha256)
+            }
+            _ => None,
+        };
+        let checkpoint_index = summary.map(|s| Index {
             latest_retained: s.latest,
             protected: s.protected,
             retained: s.retained,
@@ -95,7 +121,8 @@ impl Recovery {
             schema: 1,
             terminals: runtime::terminals(ws, cfg),
             checkpoint_index,
-            last_verified_export: Export::read(ws, cfg),
+            last_verified_export,
+            index_matches_export,
         };
         super::current(ws, cfg)?;
         Ok(reading)
@@ -153,6 +180,16 @@ impl Recovery {
                     "Verified at export: Unix {} · generation {}",
                     r.verified_unix_seconds, r.generation
                 ));
+                rows.push(
+                    match self.index_matches_export {
+                        Some(true) => {
+                            "Checkpoint index matches export. Working files not compared."
+                        }
+                        Some(false) => "Checkpoint index changed since export.",
+                        None => "Checkpoint index comparison unavailable.",
+                    }
+                    .into(),
+                );
                 rows.push(format!("SHA-256: {}", r.backup_sha256));
                 rows.push("Historical only. Recheck the archive before recovery.".into());
             }

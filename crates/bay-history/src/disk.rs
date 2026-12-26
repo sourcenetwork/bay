@@ -246,14 +246,18 @@ where
     Ok(())
 }
 
-pub(crate) fn load<T>(dir: &Path) -> Result<T>
+pub(crate) fn load<T>(dir: &Path) -> Result<(T, String)>
 where
     T: DeserializeOwned,
 {
     let data = read_file(&dir.join("index"), RECORD_LIMIT + 65)?;
+    let body = data
+        .get(65..)
+        .ok_or(Error::Invalid("history index checksum mismatch"))?;
+    let digest = hash(body);
     check(
-        data.len() > 65 && data[64] == b'\n' && data[..64] == *hash(&data[65..]).as_bytes(),
+        !body.is_empty() && data[64] == b'\n' && data[..64] == *digest.as_bytes(),
         "history index checksum mismatch",
     )?;
-    Ok(serde_json::from_slice(&data[65..])?)
+    Ok((serde_json::from_slice(body)?, digest))
 }
