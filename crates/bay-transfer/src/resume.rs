@@ -405,6 +405,11 @@ impl Stage {
         let mut file = member(&dir, MANIFEST, OFlags::RDONLY)?;
         let manifest = file.metadata()?;
         let chunks = manifest::load(&mut file, key, plan.binding, &payload, plan.size)?;
+        if !published {
+            // Begin may have stopped between installing the journal and
+            // syncing its directory entry. Fence every continuation first.
+            File::open(plan.stage.parent().ok_or(Error::Output)?)?.sync_all()?;
+        }
         Ok(Self {
             dir,
             payload,
@@ -450,30 +455,32 @@ impl Stage {
         Ok(())
     }
 
-    fn retire(&self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+    fn retire(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
         self.recheck(plan, args, key)?;
         self.check_name(&self.payload.metadata()?, plan)?;
-        if args.cancel {
-            // The rename is the decision. Persist it before reclaiming space;
-            // a crash between the two leaves an authenticated, retryable inode.
-            if !self.cancelled {
-                plan.out.require_new()?;
-                sys::renameat_with(
-                    &self.dir,
-                    PAYLOAD,
-                    &self.dir,
-                    CANCELLED,
-                    RenameFlags::NOREPLACE,
-                )?;
-            }
-            self.dir.sync_all()?;
-            if self.payload.metadata()?.len() != 0 {
-                self.payload.set_len(0)?;
-            }
-            self.payload.sync_all()?;
+        if args.cancel && !self.cancelled {
+            plan.out.require_new()?;
+            sys::renameat_with(
+                &self.dir,
+                PAYLOAD,
+                &self.dir,
+                CANCELLED,
+                RenameFlags::NOREPLACE,
+            )?;
+            self.cancelled = true;
         }
+        // The rename is the decision. Persist it before reclaiming space
+        // or acknowledging an interrupted Cancel on a fresh connection.
+        self.dir.sync_all()?;
+        if args.cancel && self.payload.metadata()?.len() != 0 {
+            self.payload.set_len(0)?;
+        }
+        self.payload.sync_all()?;
+        self.recheck(plan, args, key)?;
+        let meta = self.payload.metadata()?;
+        self.check_name(&meta, plan)?;
         let mut progress = Progress::new(plan.id, plan.size, 0, 0);
-        progress.phase = if self.payload.metadata()?.len() == 0 {
+        progress.phase = if meta.len() == 0 {
             "cancelled"
         } else {
             "cancelling"
@@ -588,6 +595,17 @@ impl Stage {
         Ok(status)
     }
 
+    // A fresh reader may see a previous process's writes in the page cache,
+    // or a publication rename that has not reached both directories yet.
+    fn observe(self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+        if self.published {
+            self.sync_publication(plan)?;
+        } else {
+            self.payload.sync_all()?;
+        }
+        self.inspect(plan, args, key)
+    }
+
     fn inspect(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
         let meta = self.payload.metadata()?;
         let present = meta.len();
@@ -686,6 +704,10 @@ impl Stage {
                 RenameFlags::NOREPLACE,
             )?;
         }
+        self.sync_publication(plan)
+    }
+
+    fn sync_publication(&self, plan: &Plan) -> Result<()> {
         // A retry may have arrived just after rename, before either fsync.
         File::open(plan.out.path().parent().ok_or(Error::Output)?)?.sync_all()?;
         self.dir.sync_all()?;
@@ -706,7 +728,7 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
         return stage.retire(&plan, args, &key);
     }
     if observe || args.cancel {
-        return stage.inspect(&plan, args, &key);
+        return stage.observe(&plan, args, &key);
     }
     let present = stage.payload.metadata()?.len();
     // An earlier call may have reached the ceiling or left a torn suffix
@@ -716,10 +738,7 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Progress> {
             .through_chunk
             .is_some_and(|limit| required_chunk(present, plan.size) > limit.get())
     {
-        // The previous writer may have died after extending the payload
-        // but before syncing it. Match the normal paused Resume barrier.
-        stage.payload.sync_all()?;
-        return stage.inspect(&plan, args, &key);
+        return stage.observe(&plan, args, &key);
     }
     stage.publish_step(&plan, args, &key, present)
 }

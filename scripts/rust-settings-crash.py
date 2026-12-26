@@ -10,6 +10,7 @@ import runpy
 import subprocess
 import tempfile
 import tomllib
+import uuid
 
 
 def interrupt(base, env, command, leaf, *, workspace_marker=None, publication=None, move_backup=False):
@@ -338,6 +339,91 @@ def journal_fixture(bay, base):
     return env, run, wid, ws, session
 
 
+def transfer_sync_cut(bay, base):
+    env, run, wid, ws, _ = journal_fixture(bay, base)
+    (ws / 'project/data').write_bytes(os.urandom(2 << 20))
+    run('keygen', 'copy-key')
+    run('export', '--id', wid, '--key', 'copy-key', '--out', 'archive')
+    archive = (base / 'archive').read_bytes()
+    args = ['transfer', '--key', 'copy-key', '--out', 'destination', 'archive',
+            '--sha256', sha256(archive).hexdigest()]
+    first = json.loads(run(*args, '--through-chunk', '1'))
+    ident = first['transfer_id']
+    resume = [*args, '--resume', ident]
+    ceiling = [*resume, '--through-chunk', '2']
+    script = base / 'sync.gdb'
+
+    def interrupt_sync(command, target=None, move=False):
+        # Kill on syscall entry. For replay, fail the sync without flushing
+        # the real descriptor; require an error and no progress response.
+        commands = ("""catch syscall fdatasync
+run
+echo before data sync\\n
+kill
+quit 0""" if target is None else f"""catch syscall fsync
+commands
+silent
+if $rax == -38
+  python
+import os
+fd = int(gdb.parse_and_eval('$rdi'))
+path = os.readlink('/proc/%s/fd/%s' % (gdb.selected_inferior().pid, fd))
+matched = path == {str(target)!r}
+if matched and {move!r}:
+    os.rename(path, 'displaced-journal')
+gdb.set_convenience_variable('matched', int(matched))
+  end
+  if $matched
+    echo interrupted sync\\n
+    if {int(not move)}
+      set $rdi=-1
+    end
+  end
+end
+continue
+end
+run
+if $_exitcode == 1
+  quit 0
+end
+quit 1""")
+        script.write_text('set confirm off\nset disable-randomization off\n' + commands + '\n')
+        result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                                 '--args', bay, *command], cwd=base, env=env, text=True,
+                                capture_output=True, timeout=20)
+        assert not result.returncode and 'verified_bytes' not in result.stdout, result
+        assert ('before data sync' if target is None else 'interrupted sync') in result.stdout, result
+
+    fresh = str(uuid.uuid4())
+    journal = base / f'.bay-transfer-{fresh}'
+    other = [*args]
+    other[other.index('destination')] = 'other'
+    interrupt(base, env, [bay, *other, '--begin', fresh], journal.name)
+    retry_begin = [*other, '--begin', fresh]
+    cancel = [*other, '--resume', fresh, '--cancel']
+    interrupt_sync(retry_begin, base)
+    interrupt_sync(cancel, base)
+    assert json.loads(run(*retry_begin))['verified_bytes'] == 0
+    assert json.loads(run(*cancel))['phase'] == 'cancelled'
+    interrupt_sync(retry_begin, journal, move=True)
+    (base / 'displaced-journal').rename(journal)
+    assert json.loads(run(*retry_begin))['phase'] == 'cancelled'
+
+    interrupt_sync(ceiling)
+    payload = base / f'.bay-transfer-{ident}/payload'
+    assert payload.stat().st_size == 2 << 20
+    for cmd in (ceiling, [*resume, '--inspect'], [*args, '--begin', ident]):
+        interrupt_sync(cmd, payload)
+        assert not (base / 'destination').exists()
+    retry = json.loads(run(*ceiling))
+    assert retry['verified_chunks'] == 2 and not retry['copied_bytes']
+    assert json.loads(run(*resume))['phase'] == 'complete'
+    interrupt_sync([*resume, '--inspect'], base)
+    interrupt_sync([*resume, '--inspect'], payload.parent)
+    assert json.loads(run(*resume, '--inspect'))['phase'] == 'complete'
+    assert (base / 'destination').read_bytes() == archive
+
+
 def transfer_cut(bay, base, change):
     # Resume one chunk, then change an already verified input at the
     # destination data-sync boundary, before Bay can report a paused copy.
@@ -537,6 +623,9 @@ def main():
         parser.error('unexpected host digest')
     os.umask(0o077)
     if args.transfer:
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            transfer_sync_cut(bay, Path(tmp))
+        print('transfer withheld replay progress on failed sync', flush=True)
         for change in ('prefix', 'key', 'journal', 'manifest', 'payload', 'collision', 'parent', 'cancelled'):
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 transfer_cut(bay, Path(tmp), change)
