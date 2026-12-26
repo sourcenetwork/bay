@@ -273,6 +273,8 @@ pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
 /// Committed index only. Not evidence that the saved objects still verify.
 pub struct IndexSummary {
     pub latest: String,
+    /// Older events have no coverage bit. Never guess from an operation ID.
+    pub latest_session: Option<bool>,
     pub protected: String,
     pub retained: usize,
     pub interrupted: bool,
@@ -286,6 +288,12 @@ pub fn index_summary(ws: &Path) -> Result<IndexSummary> {
 /// Newest first. Reads the committed index and sealed manifests, not file data.
 pub fn list(ws: &Path) -> Result<Vec<Point>> {
     Store::read(ws)?.points(&mut |_, _| Ok(()))
+}
+
+/// Read just the newest retained manifest, not necessarily the protected one.
+/// Never reconcile, sweep or fall back to an older row on error.
+pub fn latest_point(ws: &Path) -> Result<Point> {
+    Store::latest_point(ws)
 }
 
 /// Inspect a single locked history revision, including restore preimages.

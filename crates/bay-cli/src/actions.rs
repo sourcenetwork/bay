@@ -895,6 +895,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args),
         [flag,label] if flag=="--label"=>println!("{}",automatic::save(ws,cfg,"manual",Some(label),None)?),
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
+        [cmd,flag] if cmd=="list" && flag=="--latest"=>return output(&[bay_history::latest_point(ws)?]),
         [cmd,flag] if cmd=="list"=>{
             type Matches = fn(&bay_history::Point) -> bool;
             let matches: Matches = match flag.as_str() {
@@ -903,7 +904,7 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 "--automatic" => bay_history::Point::automatic,
                 "--sessions" => |p| p.session,
                 "--session-issues" => |p| p.session_issue.is_some(),
-                _ => return Err(Error::Refused("checkpoint list [--cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]".into())),
+                _ => return Err(Error::Refused("checkpoint list [--latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]".into())),
             };
             let mut points = bay_history::list(ws)?;
             points.retain(matches);
@@ -1165,12 +1166,13 @@ pub(crate) fn stopped_at(
     if matches!(args,[cmd,sub,_,_,..] if cmd=="checkpoint" && sub=="diff") {
         return compare_saved(root, ws, &args[2..], generation);
     }
+    let latest = args == ["checkpoint", "list", "--latest"];
     let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
         && !args
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"verify"|"extract"));
-    let lock = if inspecting {
+    let lock = if inspecting || latest {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)

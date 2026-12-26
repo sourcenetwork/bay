@@ -644,6 +644,10 @@ def mixed_history(bay, base, env, run):
     panel = Console(bay, other, dict(env, NO_COLOR='1'), '--id', ident)
     try:
         panel.step(None, QUIT)
+        panel.resize(100, 40)
+        frame = panel.step(b'p', saved, b'Saved in latest: encrypted conversation recorded', BACK)
+        assert b'private-' not in frame and b'covered' not in frame
+        panel.step(ESC, QUIT)
         panel.resize(60, 12)
         panel.step(b'h', b'BAY / History', saved)
         frame = panel.step(b'J', b'Saved journal', b'Recorded stop reason: error',
@@ -662,6 +666,16 @@ def mixed_history(bay, base, env, run):
     assert not path.exists() and not list(sessions.glob('*.jsonl'))
     missed = run('checkpoint', '--id', ident, '--label', 'missing')
     marker.write_text('after')
+    latest = json.loads(run('checkpoint', 'list', '--latest', '--id', ident))
+    assert len(latest) == 1 and latest[0]['id'].encode() == missed and latest[0]['session_issue']
+    panel = Console(bay, other, env, '--id', ident)
+    try:
+        panel.step(None, QUIT)
+        panel.resize(100, 40)
+        frame = panel.step(b'p', missed, b'Saved in latest: no conversation recorded', BACK)
+        assert b'encrypted conversation recorded' not in frame
+    finally:
+        panel.abort()
     before = run('checkpoint', 'list', '--id', ident)
     ui = Console(bay, base, dict(env, TERM='dumb'), '--id', ident)
     try:

@@ -84,8 +84,13 @@ fn history(ws: &Path) -> String {
     } else {
         ""
     };
+    let coverage = match index.latest_session {
+        Some(true) => "encrypted conversation recorded",
+        Some(false) => "no conversation recorded",
+        None => "conversation coverage unknown",
+    };
     format!(
-        "Retained: {} · Index only, not verified\nLatest: {}\nProtected: {}{warning}",
+        "Retained: {} · Index only, not verified\nLatest: {}\nProtected: {}{warning}\nSaved in latest: {coverage}",
         index.retained, index.latest, index.protected
     )
 }

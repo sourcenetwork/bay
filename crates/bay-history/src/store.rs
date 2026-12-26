@@ -97,6 +97,8 @@ fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
         store.publish(true)?;
     }
     assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
+    assert_eq!(crate::index_summary(&ws)?.latest_session, None);
+    assert!(crate::latest_point(&ws)?.session);
     let new = capture("new")?;
     {
         // V4 kept the same session namespace but required an operation.
@@ -672,6 +674,7 @@ impl Store {
         let state = &store.state;
         Ok(crate::IndexSummary {
             latest: state.events[last].id.clone(),
+            latest_session: state.events[last].session,
             protected: state.protected.clone(),
             retained: store.retained_count(),
             interrupted: store.cleanup_pending()?,
@@ -899,44 +902,58 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn latest_point(ws: &Path) -> Result<Point> {
+        let store = Self::open(ws, FlockOperation::NonBlockingLockShared)?;
+        check(!store.cleanup_pending()?, "history cleanup pending")?;
+        let (index, digest) = store
+            .retained()
+            .next_back()
+            .ok_or(Error::Invalid("empty history"))?;
+        store.point(store.load(index)?, digest)
+    }
+
     pub fn points(&self, inspect: &mut InspectPoint<'_>) -> Result<Vec<Point>> {
         let mut result = Vec::new();
         for (index, digest) in self.retained().rev() {
             let m = self.load(index)?;
             inspect(&m, digest)?;
-            let logical_bytes = m.logical_bytes()?;
-            result.push(Point {
-                protected: m.id == self.state.protected,
-                pinned: self.state.pins.contains(&m.id),
-                id: m.id,
-                history_id: m.history_id,
-                workspace: m.workspace,
-                sequence: m.sequence,
-                parent: m.parent,
-                cause: m.cause,
-                label: m.label,
-                reason: m.reason,
-                explicit_stop: m.explicit_stop,
-                operation: m.operation,
-                created_at: m.created_at,
-                coverage: if m.tree.is_none() {
-                    "host"
-                } else if m.host.is_some() {
-                    "paired"
-                } else {
-                    "workspace"
-                },
-                session: m.session.is_some(),
-                session_issue: m.session_issue,
-                consistency: "cold",
-                logical_bytes,
-                tree_sha256: m.tree_sha256,
-                host_sha256: m.host_sha256,
-                provenance: m.provenance,
-                manifest_sha256: digest.to_owned(),
-            });
+            result.push(self.point(m, digest)?);
         }
         Ok(result)
+    }
+
+    fn point(&self, m: Manifest, digest: &str) -> Result<Point> {
+        let logical_bytes = m.logical_bytes()?;
+        Ok(Point {
+            protected: m.id == self.state.protected,
+            pinned: self.state.pins.contains(&m.id),
+            id: m.id,
+            history_id: m.history_id,
+            workspace: m.workspace,
+            sequence: m.sequence,
+            parent: m.parent,
+            cause: m.cause,
+            label: m.label,
+            reason: m.reason,
+            explicit_stop: m.explicit_stop,
+            operation: m.operation,
+            created_at: m.created_at,
+            coverage: if m.tree.is_none() {
+                "host"
+            } else if m.host.is_some() {
+                "paired"
+            } else {
+                "workspace"
+            },
+            session: m.session.is_some(),
+            session_issue: m.session_issue,
+            consistency: "cold",
+            logical_bytes,
+            tree_sha256: m.tree_sha256,
+            host_sha256: m.host_sha256,
+            provenance: m.provenance,
+            manifest_sha256: digest.to_owned(),
+        })
     }
 
     fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {

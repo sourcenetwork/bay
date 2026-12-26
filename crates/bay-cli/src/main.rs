@@ -113,7 +113,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
   bay checkpoint browse ID --conversation [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
-  bay checkpoint list [--cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]
+  bay checkpoint list [--latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]
   bay checkpoint diff ID [--parent | --paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts|usage|pin ID|unpin ID
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]

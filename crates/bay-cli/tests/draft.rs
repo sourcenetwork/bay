@@ -5339,6 +5339,34 @@ fn fork_approval_includes_destination_defaults_even_with_deferred_images() {
 }
 
 #[test]
+fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let latest = ["checkpoint", "list", "--latest"];
+    assert_eq!(f.json(&latest)[0]["id"], "origin");
+    let id = f.ok(&["checkpoint", "--label", "newest"]);
+    let all = f.json(&["checkpoint", "list"]);
+    let manifest = |index: usize| {
+        ws.join("history/manifests")
+            .join(all[index]["manifest_sha256"].as_str().unwrap())
+    };
+    let missing = f._dir.path().join("missing");
+    fs::rename(manifest(1), &missing).unwrap();
+    f.bad(&["checkpoint", "list"]);
+    let one = f.json(&latest);
+    assert_eq!(one[0]["id"], id);
+    assert_eq!(one, serde_json::json!([all[0]]));
+    fs::rename(&missing, manifest(1)).unwrap();
+    fs::rename(manifest(0), &missing).unwrap();
+    f.bad(&latest);
+    fs::rename(&missing, manifest(0)).unwrap();
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "pending").unwrap();
+    f.bad(&latest);
+    assert_eq!(read(&marker), "pending");
+}
+
+#[test]
 fn browse_checkpoint_without_a_conversation_does_not_suggest_an_adapter() {
     let f = Fixture::new();
     f.enroll();

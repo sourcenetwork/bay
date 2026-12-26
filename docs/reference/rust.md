@@ -367,6 +367,8 @@ In `bay -i`, select a Bay and press **h** for History. Press **f** to see only t
 
 Repeat a key to show all. Filters replace each other. Protection can move after a matching Apply; Beginning never redirects to the new point. If Beginning expired, the CLI returns an empty list and the full-screen view explains why it returned to all points. **P** filters; lowercase **p** reviews changing a pin.
 
+**What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. On a stopped Bay, `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
+
 Use **Home** or **End** to select the newest or oldest matching checkpoint. Click a row to select it, or use the wheel over the list to move one point at a time. Moving the pointer alone never changes the recovery target. **?** lists History keys for the selected point. **Enter** opens details including exact Unix seconds; the list uses UTC. A saved conversation is evidence of storage, not a successful agent turn. Check the actual file changes and journal before repeating a request. After a file Restore, keep the printed receipt and use its `bay restore --undo RECEIPT -n` command, not the exchange Undo command. Reopen a replaced Live directory before continuing.
 
 
