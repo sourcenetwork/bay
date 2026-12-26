@@ -227,6 +227,8 @@ fn writer_contention_is_not_a_verification_result() {
     let writer = hold(&lab.root, FlockOperation::NonBlockingLockExclusive);
     for args in [
         VERIFY,
+        &["checkpoint", "verify", "--all"],
+        &["checkpoint", "verify", "origin", "--id", "amber"],
         &[
             "checkpoint",
             "verify",
@@ -250,8 +252,40 @@ fn writer_contention_is_not_a_verification_result() {
         &lab.root.join("workspaces").join(&id),
         FlockOperation::NonBlockingLockShared,
     );
-    assert!(lab.refused(VERIFY).contains("[workspace_busy]"));
+    for args in [
+        VERIFY,
+        &["checkpoint", "verify", "origin"],
+        &["checkpoint", "verify", "--all", "--id", "amber"],
+    ] {
+        let error = lab.refused(args);
+        assert!(
+            error.contains("[workspace_busy]") && error.contains("[retry=read]"),
+            "{error}"
+        );
+        assert!(!error.contains(lab.root.to_str().unwrap()));
+    }
     drop(workspace);
+    let reader = hold(&lab.root, FlockOperation::NonBlockingLockShared);
+    assert_eq!(
+        lab.ok(&["checkpoint", "verify", "origin"]),
+        "verified origin"
+    );
+    let verified: Value =
+        serde_json::from_str(&lab.ok(&["checkpoint", "verify", "--all", "--id", "amber"])).unwrap();
+    assert_eq!(
+        verified,
+        serde_json::json!({"workspace":id,"verified_points":2})
+    );
+    for flags in [
+        &["--ancestry"][..],
+        &["--adapter", "pi", "--cwd", "project:/"],
+        &["--point-key", "origin=/missing"],
+        &["--managed-key", "/missing"],
+    ] {
+        let out = lab.run(&[&["checkpoint", "verify", "--all"][..], flags].concat());
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+    drop(reader);
     let error = lab.refused(&["checkpoint", "verify", "origin", "--include-session"]);
     assert!(
         error.contains("no encrypted conversation") && !error.contains("_busy]"),

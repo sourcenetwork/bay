@@ -118,16 +118,7 @@ impl Operation {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
         let rest = &args[1..];
         match (args[0].as_str(), rest.first().map(String::as_str)) {
-            ("checkpoint", Some("verify"))
-                if rest.iter().any(|s| {
-                    matches!(
-                        s.split_once('=').map_or(s.as_str(), |(name, _)| name),
-                        "--key" | "--point-key" | "--managed-key" | "--include-session"
-                    )
-                }) =>
-            {
-                Some(Self::Verify)
-            }
+            ("checkpoint", Some("verify")) => Some(Self::Verify),
             ("checkpoint", Some("create")) if rest.iter().any(|s| s == "--include-session") => {
                 Some(Self::Create)
             }
@@ -223,6 +214,21 @@ impl Operation {
         match self {
             Self::Verify => {
                 let opts = verify.expect("verification parsed before locking");
+                if opts.key.is_none() && !opts.include_session {
+                    require!(
+                        !opts.ancestry && opts.adapter.is_none(),
+                        "ancestry and adapter options require --include-session or --key"
+                    );
+                    if let Some(id) = opts.point {
+                        bay_history::verify(ws, &id)?;
+                        println!("verified {id}");
+                        return Ok(());
+                    }
+                    let count = bay_history::verify_all(ws)?;
+                    return actions::output(&serde_json::json!({
+                        "workspace":cfg.id, "verified_points":count
+                    }));
+                }
                 let custody = open(opts.key.as_deref(), opts.ancestry)?;
                 let managed = (opts.all && opts.include_session && custody.external)
                     .then(|| open(opts.managed_key.as_deref(), opts.ancestry))

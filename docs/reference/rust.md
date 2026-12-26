@@ -511,6 +511,8 @@ If interrupted, run the same rotation with `-n` again, not a saved approval. `re
 
 **Parallel checks and imports.** Separate stopped Bays can verify sessions and import their own managed conversations (`restore POINT --session-only`) concurrently. Each locks its workspace exclusively. Managed verification of settled history needs no Live source lock. External-key verification and imports still lock the Live source exclusively. File restoration, forks, ancestor imports and imports using `--key` need exclusive registry access. A refusal tagged `[registry_busy]`, `[workspace_busy]`, `[source_busy]` or `[profiles_busy]` is not an integrity verdict. `[retry=read]` means wait for the other operation, then verify again. `[retry=review]` means check that Bay's actual journals, selection and import result before previewing again. Never replay a batch blindly.
 
+The same contention tags apply to `checkpoint verify POINT` and `checkpoint verify --all` without conversation flags. They share a registry read lock and take an exclusive workspace lock. Neither requires a conversation key. `--all` also checks undo receipts; success for a single point does not cover the rest of history.
+
 **Test the recovery key before relying on it.** On a stopped Bay, add `--key` to verify the saved conversation, not just its encrypted bytes. Bay authenticates the original workspace, adapter and working directory, then checks the transcript and attachments in memory. It reports only the current and source workspace UUIDs and the counts of verified points and sessions. It does not import, select or launch anything.
 
 ```sh

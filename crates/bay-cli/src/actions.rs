@@ -947,11 +947,6 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd,id,flag,path,options @ ..] if cmd=="extract" && flag=="--out"=>{
             return extract(ws,cfg,id,Path::new(path),options)
         }
-        [cmd,flag] if cmd=="verify" && flag=="--all"=>{
-            let count = bay_history::verify_all(ws)?;
-            return output(&serde_json::json!({"workspace":cfg.id,"verified_points":count}))
-        }
-        [cmd,id] if cmd=="verify"=>{bay_history::verify(ws,id)?;println!("verified {id}");}
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
             if preview(options,&review.plan_id)?{return output(&review);}
@@ -1188,7 +1183,7 @@ pub(crate) fn stopped_at(
         && !args
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
-    let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"verify"|"extract"));
+    let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let lock = if inspecting || bounded_history || args == ["profile", "status", "--files"] {
         runtime::inspect_stopped(ws)
     } else if saved_only {
