@@ -1039,6 +1039,137 @@ engine_sha256 = "{'b' * 64}"
     assert not (root / 'peers').exists()
 
 
+def peer_queue(bay, base, env, run):
+    root = Path(env['BAY_HOME'])
+    a, b = [run('enroll', name, '--empty', '--yes') for name in ('send', 'receive')]
+    for actor, peer, direction in [(a, b, 'out'), (b, a, 'in')]:
+        path = root / 'workspaces' / actor.decode() / 'bay.toml'
+        with path.open('a') as out:
+            out.write(f'''
+[peers]
+direction = "{direction}"
+[[peers.channels]]
+peer = "{peer.decode()}"
+direction = "{direction}"
+channel = "build"
+type = "note.v1"
+review = "each"
+max_bytes = 512
+ttl_seconds = 120
+''')
+        args = ['config', 'refresh', '--id', actor]
+        run(*args, '--confirm', run(*args, '-n').split(b'Review ID: ')[1].split()[0])
+    secret = b'private-note-not-for-display'
+    offer = json.loads(subprocess.run([bay, 'peer', '--id', a, 'note', b, 'build'], input=secret,
+                                      env=env, cwd=base, check=True, capture_output=True, timeout=5).stdout)
+    token = offer['exchange_id'].encode()
+
+    def journal():
+        return {f: f.read_bytes() for f in (root / 'peers').rglob('*') if f.is_file()}
+
+    def confirm(ui, key=b'O'):
+        frame = ui.step(key, b'BAY / Peer check', b'Y confirm peer check')
+        disclosure = b' '.join(frame.split())
+        assert b'including with other peers' in disclosure
+        assert b'erase saved device status answers and receipts' in disclosure
+        assert secret not in frame and token not in frame
+
+    def snapshot(actor, *tokens):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', actor)
+        try:
+            ui.step(None, QUIT)
+            ui.resize(90, 20)
+            confirm(ui)
+            frame = ui.step(b'Y', b'BAY / Peer queue', BACK, *tokens)
+            assert secret not in frame and offer['plan_id'].encode() not in frame
+            return frame
+        finally:
+            ui.abort()
+
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', a)
+    try:
+        ui.step(None, QUIT)
+        ui.resize(60, 12)
+        before = journal()
+        assert before
+        ui.palette(b':peer queue', b'Can retire offers')
+        confirm(ui, ENTER)
+        ui.step(ESC, b'Cancelled')
+        for cancel in (b'y', ESC + b'[200~Y' + ESC + b'[201~', ESC + b'[OY' + ESC + b'[I'):
+            confirm(ui)
+            ui.step(cancel, b'Cancelled')
+        assert journal() == before
+    finally:
+        ui.abort()
+    assert token not in snapshot(b, b'Visible decisions: 0')
+    lock = os.open(root / 'workspaces' / b.decode(), os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert token not in snapshot(a, b'Incomplete', b'Unavailable: ' + b)
+    finally:
+        os.close(lock)
+    snapshot(a, b'To ' + b, token, b'release -n', b'Expires:')
+    run('peer', '--id', a, 'release', b, token, '--confirm', offer['plan_id'])
+    snapshot(b, b'From ' + a, token, b'receive -n')
+    assert token not in snapshot(a, b'Visible decisions: 0')
+    assert json.loads(run('peer', '--id', b, 'pending'))['pending'][0]['exchange_id'] == offer['exchange_id']
+
+    # A status receipt with an independent synthetic device must survive
+    # cancellation but not confirmed observation of a revoked local endpoint.
+    other = dict(env, BAY_HOME=str(base / 'remote'))
+    def device(environment, *args, packet=b'', refused=False):
+        result = subprocess.run([bay, *args], input=packet, env=environment, cwd=base,
+                                capture_output=True, timeout=8)
+        assert (result.returncode != 0) == refused and result.returncode >= 0, result.stderr
+        return result.stdout.strip()
+
+    device(other, 'init')
+    c = device(other, 'enroll', 'remote', '--empty', '--yes')
+    for local, me, remote, peer, direction in [(other, c, env, b, 'out'), (env, b, other, c, 'in')]:
+        public = json.loads(device(remote, 'peer', 'identity', '--id', peer))
+        settings = Path(local['BAY_HOME']) / 'workspaces' / me.decode() / 'bay.toml'
+        with settings.open('a') as out:
+            if me == c:
+                out.write('\n[peers]\ndirection="out"\n')
+            out.write(f'''
+[[peers.channels]]
+peer = "{peer.decode()}"
+peer_key = "{public['peer_key']}"
+channel = "work"
+direction = "{direction}"
+type = "status.v1"
+review = "automatic"
+max_bytes = 1024
+ttl_seconds = 120
+''')
+        args = ['config', 'refresh', '--id', me]
+        plan = device(local, *args, '-n').split(b'Review ID: ')[1].split()[0]
+        device(local, *args, '--confirm', plan)
+    request = device(env, 'peer', 'request', c, 'work', '--id', b)
+    answer = device(other, 'peer', 'answer', b, 'work', '--id', c, packet=request)
+    accepted = device(env, 'peer', 'accept', c, 'work', '--id', b, packet=answer)
+    lookup = ('peer', 'receipt', c, 'work', '--id', b)
+    original = settings.read_bytes()
+    for approved in (False, True):
+        settings.write_bytes(original + b'\n# changed approval\n')
+        try:
+            if approved:
+                snapshot(a, b'Unavailable: ' + b)
+            else:
+                ui = Console(bay, base, env, '--id', a)
+                try:
+                    ui.step(None, QUIT)
+                    confirm(ui)
+                    ui.step(ESC, b'Cancelled')
+                finally:
+                    ui.abort()
+        finally:
+            settings.write_bytes(original)
+        receipt = device(env, *lookup, packet=answer, refused=approved)
+        if not approved:
+            assert receipt == accepted
+
+
 def group_review(bay, base, env, run, ids):
     def create(name, *members):
         args = ('group', 'create', name, *members)
@@ -1282,6 +1413,7 @@ def exercise(bay, base):
     protection_change(bay, base, env, run)
     trial_review(bay, base, env, run)
     profile_settings(bay, base, env, run)
+    peer_queue(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

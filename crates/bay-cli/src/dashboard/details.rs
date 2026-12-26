@@ -34,6 +34,7 @@ K   Check sealed inputs for missing captures. Counts only.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 t   List retained Trials for this parent, including expired and promoted attempts.
 o   Inspect peer channels and matching local limits without opening messages.
+O   Review checking the peer queue. Can retire expired or revoked offers.
 G   Show groups containing this UUID. Membership is not a verified backup.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.

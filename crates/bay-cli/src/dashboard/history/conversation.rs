@@ -307,7 +307,7 @@ fn approve(title: &str, point: &Point, plan: Preview) -> Result<Option<String>> 
     Ok(confirm_pages(size, "Restore", title, destination, &lines)?.then_some(plan.plan_id))
 }
 
-pub(super) fn confirm_pages(
+pub(in crate::dashboard) fn confirm_pages(
     size: (u16, u16),
     action: &str,
     title: &str,

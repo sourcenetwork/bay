@@ -1,6 +1,7 @@
 pub(super) mod apply;
 mod budget;
 mod conversation;
+pub(super) use conversation::confirm_pages;
 mod recovery;
 mod reset;
 mod save;
