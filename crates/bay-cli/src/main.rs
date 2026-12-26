@@ -185,7 +185,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay manifest                           inspect stopped portable Draft
   bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
   bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
-  bay tool list | tool verify | tool prune SHA256 {-n | --confirm PLAN}
+  bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
   bay tool restore SHA256 --from FILE {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n

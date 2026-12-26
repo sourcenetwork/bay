@@ -106,8 +106,8 @@ fn stamp(m: &Metadata) -> (u64, u64, i64, i64) {
 }
 
 pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
-    if args == ["verify"] {
-        return verify(root);
+    if args == ["verify"] || args == ["verify", "--all"] {
+        return verify(root, args.len() == 2);
     }
     if let [verb, pin, flag, source, approval @ ..] = args {
         if verb == "restore" && flag == "--from" {
@@ -124,7 +124,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Error::Refused(
-                "tool list | tool verify | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
+                "tool list | tool verify [--all] | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
             ));
         }
     };
@@ -187,13 +187,28 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     actions::output(&json!({"removed":pin,"bytes":meta.len()}))
 }
 
-fn verify(root: &Path) -> Result<()> {
+fn verify(root: &Path, all: bool) -> Result<()> {
     let _registry = store::lock(root)?;
-    let inventory = Inventory::scan(root, true)?;
+    let mut inventory = Inventory::scan(root, true)?;
     let objects = root.join("tool-store");
     let store = present(&objects);
     let mut rows = BTreeMap::new();
     let mut complete = true;
+    let mut unexpected = false;
+    if all && matches!(store, Ok(true)) {
+        for entry in fs::read_dir(&objects)? {
+            let name = entry?.file_name();
+            if let Some(digest) = name.to_str().filter(|s| bay_core::valid_digest(s)) {
+                if !inventory.pins.contains_key(digest) {
+                    inventory.pins.insert(digest.to_owned(), Vec::new());
+                }
+            } else {
+                // A stray filename can itself contain private text. Do not
+                // display it, follow it, or treat this as a complete check.
+                unexpected = true;
+            }
+        }
+    }
     for (digest, mut pins) in inventory.pins {
         pins.sort_unstable();
         let state = match &store {
@@ -215,7 +230,11 @@ fn verify(root: &Path) -> Result<()> {
     }
     actions::output(&rows)?;
     require!(
-        complete,
+        !unexpected,
+        "unexpected tool store entries; inventory incomplete"
+    );
+    require!(
+        complete && (!all || store.is_ok()),
         "shared tools incomplete; restore missing objects and investigate unverified entries"
     );
     Ok(())

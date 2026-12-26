@@ -52,10 +52,12 @@ def upgrade(run, state, ws, obj):
     run(*install, '--confirm', stale, ok=False)
     run('exec', 'shared', '--', 'omp')
     assert pins(new) == [f'trial/{trial}/omp']
+    assert json.loads(run('tool', 'verify', '--all'))[new] == dict(state='verified', pins=[f'trial/{trial}/omp'])
     run(*prune, '-n', ok=False)
     run('trial', 'exec', trial, '--', '/bin/bash', '-ec', check_new)
     apply('trial', 'discard', trial)
     assert pins(new) == []
+    assert json.loads(run('tool', 'verify', '--all'))[new] == dict(state='verified', pins=[])
     expired = review(*prune)
     apply(*install)
     run(*prune, '--confirm', expired, ok=False)
@@ -80,6 +82,9 @@ def upgrade(run, state, ws, obj):
     stored.rename(missing)
     shutil.copy('/usr/bin/true', stored)
     stored.chmod(0o500)
+    assert new not in json.loads(run('tool', 'verify'))
+    report = json.loads(run('tool', 'verify', '--all', ok=False))
+    assert report[new] == dict(state='unverified', pins=[]) and report[old]['state'] == 'verified'
     run(*prune, '-n', ok=False)
     stored.unlink()
     shutil.copy(binary, stored)

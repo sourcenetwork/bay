@@ -4890,8 +4890,38 @@ fn quarantined_tool_pins_hold_until_explicit_purge() {
     let (pin, info) = tools.as_object().unwrap().iter().next().unwrap();
     assert_eq!(info["pins"][0], format!("trash/{id}/omp"));
     f.bad(&["tool", "prune", pin, "-n"]);
+    let all = ["tool", "verify", "--all"];
+    assert_eq!(f.json(&all)[pin]["pins"], info["pins"]);
     change("purge");
     f.ok(&["tool", "prune", pin, "-n"]);
+    assert_eq!(f.json(&["tool", "verify"]), serde_json::json!({}));
+    assert_eq!(
+        f.json(&all)[pin],
+        serde_json::json!({"pins":[], "state":"verified"})
+    );
+    let store = f.root.join("tool-store");
+    let unexpected = store.join("private-unfinished-name");
+    fs::write(&unexpected, "incomplete").unwrap();
+    let result = f.run(&all);
+    assert!(!result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()[pin]["state"],
+        "verified"
+    );
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("private-unfinished-name"));
+    fs::remove_file(unexpected).unwrap();
+    let object = store.join(pin);
+    fs::remove_file(&object).unwrap();
+    std::os::unix::fs::symlink(&exe, &object).unwrap();
+    let result = f.run(&all);
+    assert!(!result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()[pin]["state"],
+        "unverified"
+    );
+    assert!(object.is_symlink());
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o755)).unwrap();
+    f.bad(&all);
 }
 
 #[test]

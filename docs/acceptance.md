@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Rollback tool verification (Partial).** Debug `a2018bd25f7a8e3029d26e114f3e82ff562ecfdbff793889dd8be2bd7791e107`: four Draft controls, delegated `scripts/rust-tool-cost.py --bay target/debug/bay --mib 1 --samples 3`, Clippy and Dylint passed. Checked quarantined and Trial pins, rollback, altered unpinned executable, symlink refusal, undisclosed stray filename, pruning and independent reinstall. No publisher identity or missing external recipe validation.
+
 **W5 · Reset receipt survival (Partial).** Debug `6adb30f3577f7888c6f93235fb3b9e9889e167efdfc295ed8a1be0c3b0eddb57`: seven history and three Draft tests, palette PTY, Clippy and Dylint passed. SIGKILL at marker, manifest, staged index, rename, publication and both collection steps preserved the old or new verified paired generation and receipt-only bytes. Missing Undo data after review blocked replacement. A GDB PTY exercise obstructed capture-marker removal after commit: History reported protected Beginning and pending cleanup. Restoring the marker and reopening settled cleanup; `checkpoint verify --all` passed. Not a power-loss test.
 
 **W5 · Start new history (Partial).** Debug `265cdd52fe23a1bde9a3600a292a42757ffaeef42adb755154895e57659e85d0`: five history, three Draft, palette PTY, Clippy and Dylint passed. At 60×12 the console matched the CLI digest, rejected early confirmation, bracketed paste, interrupted settings and changed contents. A refusal retained the selected filtered row. Separate PTYs exercised Live, paired Draft, absent host approval, focus loss, pins and wrong-case confirmation. Editing a synthetic Pi journal during either terminal prompt invalidated approval. Fresh encrypted Beginning verified. No real inference.
