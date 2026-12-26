@@ -198,9 +198,18 @@ fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<(
     let first = capture("first")?;
     let pinned = capture("keep")?;
     bay_history::pin(&ws, &pinned, true, false, None)?;
-    let ordinary = save(&ws, "manual", None, None)?;
+    let ordinary = save(&ws, "manual", Some("before release"), None)?;
     let last = capture("last")?;
     let review = bay_history::next_save(&ws, Some(2))?;
+    let (compact, details) = bay_history::next_save_review(&ws, Some(2))?;
+    assert_eq!(
+        serde_json::to_value(&review)?,
+        serde_json::to_value(&compact)?
+    );
+    assert!(details[&first].session);
+    assert_eq!(details[&ordinary].label.as_deref(), Some("before release"));
+    assert!(!details[&ordinary].session);
+    assert!(!details.contains_key(&pinned) && !details.contains_key(&last));
     assert_eq!(review.expiring, [first.as_str(), ordinary.as_str()]);
     assert_eq!(
         review.expiring_sessions.iter().collect::<Vec<_>>(),

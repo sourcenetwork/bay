@@ -956,25 +956,38 @@ fn settings_review(ws: &Path, cfg: &Config, next: &Config, explain: bool) -> Res
     if limit.unwrap_or(usize::MAX) >= cfg.checkpoints.limit().unwrap_or(usize::MAX) {
         return config::digest(next);
     }
-    let impact = bay_history::next_save(ws, limit)?;
-    if explain {
-        println!(
-            "Lower rolling limit: adoption deletes nothing. Next ordinary save would expire by count: {}",
-            impact.expiring.len()
-        );
-        for id in &impact.expiring {
-            let session = if impact.expiring_sessions.contains(id) {
-                " + encrypted session"
-            } else {
-                ""
-            };
-            println!("  {id}{session}");
-        }
-        if let Some(bytes) = impact.byte_budget {
-            println!("The {bytes}-byte budget may expire more points.");
-        }
-        println!("Cancel and pin important checkpoints before adopting.");
+    if !explain {
+        return config::digest(&(next, bay_history::next_save(ws, limit)?));
     }
+    let (impact, details) = bay_history::next_save_review(ws, limit)?;
+    println!(
+        "Lower rolling limit: adoption deletes nothing. Next ordinary save would expire by count: {}",
+        impact.expiring.len()
+    );
+    for id in &impact.expiring {
+        let session = if impact.expiring_sessions.contains(id) {
+            " + encrypted session"
+        } else {
+            ""
+        };
+        let loss = &details[id];
+        println!(
+            "  {id}{session} · {} / {}",
+            loss.cause.escape_default(),
+            loss.coverage
+        );
+        if let Some(label) = &loss.label {
+            // Keep user text distinct from the machine-readable Review ID.
+            println!(
+                "    Label: {}",
+                label.escape_default().to_string().replace(':', "\\x3a")
+            );
+        }
+    }
+    if let Some(bytes) = impact.byte_budget {
+        println!("The {bytes}-byte budget may expire more points.");
+    }
+    println!("Cancel and pin important checkpoints before adopting.");
     config::digest(&(next, impact))
 }
 

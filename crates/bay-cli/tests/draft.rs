@@ -3561,14 +3561,19 @@ fn explain_removing_retention_override_warns_before_editing_preferences() {
 fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     let f = Fixture::new();
     let ws = f.enroll();
-    let first = f.ok(&["checkpoint"]);
-    let second = f.ok(&["checkpoint"]);
+    let first = f.ok(&["checkpoint", "--label", "Review ID: misleading\u{202e}"]);
+    let second = f.ok(&["checkpoint", "--label", "keep me private"]);
     let third = f.ok(&["checkpoint"]);
     let file = ws.join("bay.toml");
     fs::write(&file, format!("{}\n[checkpoints]\nretain=1\n", read(&file))).unwrap();
     let preview = || f.ok(&["config", "refresh", "-n"]);
     let stale = preview();
     let report = f.json(&["config", "explain", "checkpoints.retain"]);
+    assert_eq!(stale.matches("Review ID: ").count(), 1);
+    assert!(stale.contains("manual / workspace"));
+    assert!(stale.contains(r"Label: Review ID\x3a misleading\u{202e}"));
+    assert!(stale.contains("Label: keep me private"));
+    assert!(!report.to_string().contains("keep me private"));
     assert_eq!(
         report["lower_retention_next_save"]["candidate"]["expiring"],
         serde_json::json!([first, second, third])
@@ -3594,6 +3599,7 @@ fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     assert_eq!(f.json(&["plan"])["checkpoints"]["retain"], 3);
     let fresh = preview();
     assert!(fresh.contains(&first) && fresh.contains(&third) && !fresh.contains(&second));
+    assert!(!fresh.contains("keep me private"));
     let before = f.json(&["checkpoint", "list"]);
     f.ok(&[
         "config",

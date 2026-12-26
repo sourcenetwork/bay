@@ -877,16 +877,26 @@ impl Store {
             })
     }
 
-    pub fn expiring_sessions(&self, count: usize) -> Result<BTreeSet<String>> {
+    pub fn expiring_sessions(
+        &self,
+        count: usize,
+        mut details: Option<&mut std::collections::BTreeMap<String, crate::Expiry>>,
+    ) -> Result<BTreeSet<String>> {
         let mut sessions = BTreeSet::new();
-        if count == 0 || self.state.version == 1 {
+        if count == 0 || (details.is_none() && self.state.version == 1) {
             return Ok(sessions);
         }
         let expired: HashSet<_> = self.state.rolling[..count].iter().collect();
         for (index, event) in self.state.events.iter().enumerate() {
-            if event.may_have_session() && expired.contains(&event.id) {
+            if (details.is_some() || event.may_have_session()) && expired.contains(&event.id) {
                 let manifest = self.load(index)?;
-                if manifest.session.is_some() {
+                if let Some(rows) = details.as_deref_mut() {
+                    let (id, detail) = manifest.into_charge_identity();
+                    if detail.session {
+                        sessions.insert(id.clone());
+                    }
+                    rows.insert(id, detail);
+                } else if manifest.session.is_some() {
                     sessions.insert(manifest.id);
                 }
             }

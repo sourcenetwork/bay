@@ -30,7 +30,7 @@ pub use store::{Page, RecentEvent, page, recent_events, try_reconcile};
 pub use store::{Point, SessionCapture, latest_session, session_bytes, verify_sessions};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use store::{Capture, Store};
@@ -254,23 +254,39 @@ pub struct NextSave {
 }
 
 pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
-    next_save_in(Store::read(ws)?, retain)
+    next_save_in(Store::read(ws)?, retain, None)
+}
+
+/// Only explicit host reviews request private labels. Keep the review digest
+/// identical to the compact estimate used during adoption and recovery.
+pub fn next_save_review(
+    ws: &Path,
+    retain: Option<usize>,
+) -> Result<(NextSave, BTreeMap<String, Expiry>)> {
+    validate_retain(retain)?;
+    let mut details = BTreeMap::new();
+    let impact = next_save_in(Store::read(ws)?, retain, Some(&mut details))?;
+    Ok((impact, details))
 }
 
 /// Estimate count losses without waiting for publication or repairing history.
 pub fn try_next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     validate_retain(retain)?;
-    next_save_in(Store::try_settled(ws)?, retain)
+    next_save_in(Store::try_settled(ws)?, retain, None)
 }
 
-fn next_save_in(mut store: Store, retain: Option<usize>) -> Result<NextSave> {
+fn next_save_in(
+    mut store: Store,
+    retain: Option<usize>,
+    details: Option<&mut BTreeMap<String, Expiry>>,
+) -> Result<NextSave> {
     let state = &store.state;
     // A budget can reach beyond the oldest point. Bind the entire eligible
     // queue and its exemptions, not just the count-based expiry estimate.
     let retention_sha256 = disk::digest(&(&state.protected, &state.pins, &state.rolling))?;
     let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
     let count = state.rolling.len().saturating_sub(keep);
-    let expiring_sessions = store.expiring_sessions(count)?;
+    let expiring_sessions = store.expiring_sessions(count, details)?;
     store.state.rolling.truncate(count);
     Ok(NextSave {
         expiring: store.state.rolling,
