@@ -427,7 +427,7 @@ fn terminal_observers_do_not_inherit_resource_or_batch_access() {
         .client
         .terminals(&target.owner, host.id, target.generation)
         .unwrap();
-    assert_eq!(observed.occupancy, Occupancy::Stopped);
+    assert_eq!(observed.occupancy, Occupancy::Stopped {});
     let request = || Action::Terminals {
         workspace: host.id,
         owner: target.owner.clone(),

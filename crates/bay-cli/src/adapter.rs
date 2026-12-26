@@ -224,7 +224,9 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     }
                                 }
                                 api::terminals::FEATURE => {
-                                    Some(serde_json::to_vec(&runtime::terminals(ws, cfg))?)
+                                    let sample = runtime::terminals(ws, cfg);
+                                    started = Some(sample.monotonic_ms);
+                                    Some(serde_json::to_vec(&sample)?)
                                 }
                                 api::resources::FEATURE => Some(serde_json::to_vec(
                                     &crate::resource_view::sample(ws, cfg),

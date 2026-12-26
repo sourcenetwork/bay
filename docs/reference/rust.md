@@ -1519,6 +1519,8 @@ Use `bay adapter traffic UUID` with `broker_traffic_v1` and `client.traffic(&own
 
 Launch `bay adapter terminals UUID` separately and require `bay_execution::terminals::FEATURE` (`terminal_occupancy_v1`). Call `client.terminals(&owner, uuid, generation)` using the same trusted inputs. The `terminals` action has no binary input. Neither observation pipe can request the other's data.
 
+A supervisor reading already two seconds old arrives as `unavailable`. If a valid sample ages out while the adapter prepares its response, the host returns `timed_out` without a payload. Retry on the same pipe. `stopped`, `unsupported` and `unavailable` carry only `state`, never a run ID or viewer counts. The Rust client rejects contradictory fields. Rust callers match these as `Occupancy::Stopped {}`, `Occupancy::Unsupported {}` and `Occupancy::Unavailable {}`; the JSON format is unchanged.
+
 `observed` identifies the run epoch, primary terminal (`controlled`, `detached` or `absent`), number of viewers and extra shells, how many extra shells are attached, and whether a control request or supervisor problem needs attention. No shell IDs, leases, error text, terminal contents or process IDs. A missing primary does **not** prove an empty run. `stopped`, `unavailable` and `unsupported` carry no occupancy counts. The client rejects observations two seconds old or older. Refresh before showing a live state. This is not authority to attach, focus, stop or transfer a session.
 
 ### Harbor offline fixture

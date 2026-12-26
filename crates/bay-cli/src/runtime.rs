@@ -92,15 +92,15 @@ fn observation(cfg: &Config, occupancy: Occupancy) -> Observation {
 
 pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
     if cfg.barrier.private_kernel() {
-        return observation(cfg, Occupancy::Unsupported);
+        return observation(cfg, Occupancy::Unsupported {});
     }
     let Ok(mut socket) = connect(ws) else {
         return observation(
             cfg,
             if state(ws) == "stopped" {
-                Occupancy::Stopped
+                Occupancy::Stopped {}
             } else {
-                Occupancy::Unavailable
+                Occupancy::Unavailable {}
             },
         );
     };
@@ -113,7 +113,7 @@ pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
             o.valid_for(cfg.id, cfg.generation, bay_execution::resources::now_ms())
                 && matches!(o.occupancy, Occupancy::Observed { .. })
         })
-        .unwrap_or_else(|| observation(cfg, Occupancy::Unavailable))
+        .unwrap_or_else(|| observation(cfg, Occupancy::Unavailable {}))
 }
 
 pub(crate) struct Locks {

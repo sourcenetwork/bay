@@ -237,7 +237,7 @@ fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<()> {
 
 fn epoch(ws: &Path, cfg: &Config) -> Result<Option<Uuid>> {
     match runtime::terminals(ws, cfg).occupancy {
-        Occupancy::Stopped => Ok(None),
+        Occupancy::Stopped {} => Ok(None),
         Occupancy::Observed { run_epoch, .. } => Ok(Some(run_epoch)),
         _ => Err(Error::Refused(
             "unknown Git project custody; finish Stop or recovery first".into(),

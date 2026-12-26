@@ -1,5 +1,5 @@
 //! Read-only terminal occupancy for a single workspace. Not an attachment lease.
-use crate::{Action, Client, Error, Request, Result, State, resources};
+use crate::{Action, Client, Error, Result, resources};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -18,9 +18,9 @@ pub enum Primary {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, tag = "state", rename_all = "snake_case")]
 pub enum Occupancy {
-    Stopped,
-    Unsupported,
-    Unavailable,
+    Stopped {},
+    Unsupported {},
+    Unavailable {},
     Observed {
         run_epoch: Uuid,
         primary: Primary,
@@ -45,6 +45,7 @@ impl Observation {
     pub fn valid_for(&self, workspace: Uuid, generation: u64, now_ms: u64) -> bool {
         if self.workspace_id != workspace
             || workspace.is_nil()
+            || generation == 0
             || self.generation != generation
             || now_ms
                 .checked_sub(self.monotonic_ms)
@@ -85,34 +86,16 @@ where
         workspace: Uuid,
         generation: u64,
     ) -> Result<Observation> {
-        if !self.welcome.features.iter().any(|s| s == FEATURE) {
-            return Err(Error::Unsupported);
-        }
-        if self.welcome.owner != owner {
-            return Err(Error::Terminals(State::Stale));
-        }
-        let request = Request {
-            request: Uuid::new_v4(),
-            action: Action::Terminals {
+        let value: Observation = self.observation(
+            FEATURE,
+            owner,
+            Action::Terminals {
                 owner: owner.into(),
                 workspace,
                 generation,
             },
-        };
-        let (reply, out, err) = self.call(&request, &[])?;
-        if reply.state != State::Ready {
-            return Err(Error::Terminals(reply.state));
-        }
-        if !err.is_empty()
-            || out.len() > crate::MAX_META
-            || reply.receipt.is_some()
-            || reply.target.is_some()
-            || reply.bundle.is_some()
-            || reply.replay
-        {
-            return Err(Error::Frame);
-        }
-        let value: Observation = serde_json::from_slice(&out)?;
+            Error::Terminals,
+        )?;
         if !value.valid_for(workspace, generation, resources::now_ms()) {
             return Err(Error::Frame);
         }
@@ -123,6 +106,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_running_reports_must_not_carry_session_details() {
+        for state in ["stopped", "unavailable", "unsupported"] {
+            let raw = serde_json::json!({"state":state});
+            assert!(serde_json::from_value::<Occupancy>(raw.clone()).is_ok());
+            for field in [
+                "primary",
+                "run_epoch",
+                "viewers",
+                "shells",
+                "attached",
+                "request_pending",
+                "needs_attention",
+            ] {
+                let mut invalid = raw.clone();
+                invalid[field] = serde_json::json!(1);
+                assert!(
+                    serde_json::from_value::<Occupancy>(invalid).is_err(),
+                    "{state} accepted {field}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn reject_late_or_impossible_occupancy() {

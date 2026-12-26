@@ -131,9 +131,9 @@ impl Recovery {
     pub(super) fn lines(&self) -> Vec<String> {
         let mut rows = Vec::new();
         match self.terminals.occupancy {
-            Occupancy::Stopped => rows.push("Terminals: stopped".into()),
-            Occupancy::Unsupported => rows.push("Terminals: unsupported".into()),
-            Occupancy::Unavailable => rows.push("Terminals: unknown".into()),
+            Occupancy::Stopped {} => rows.push("Terminals: stopped".into()),
+            Occupancy::Unsupported {} => rows.push("Terminals: unsupported".into()),
+            Occupancy::Unavailable {} => rows.push("Terminals: unknown".into()),
             Occupancy::Observed {
                 primary,
                 viewers,

@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Terminal observations (Partial).** Debug `0e126851beaaf50692aa1fbf08b8076cb4cde72c161909c788521ebf9fccd8f6`: four execution observation cases, six adapter/Draft cases, delegated `scripts/rust-resources.py --require-memory`, `scripts/rust-wip.py` (Draft and Live), Clippy and Dylint passed. A 2.1-second GDB delay after sampling withheld the first response with `timed_out`; the next request returned stopped with no session fields. This tests local observers, not remote attachment.
+
 **W7 · Broker traffic reader (Partial).** Debug `d835e7727ef465429910c86bb457542a95d035b26b807bc0d190211d2ce1c724`: six execution/CLI traffic and adapter cases, `scripts/bay-delegate python3 -IBu scripts/rust-resources.py --bay target/debug/bay --require-memory`, Clippy and Dylint passed. The typed reader rejected counters or epochs on all four unobserved states. The separate pipe matched the CLI before and after a denied request across two cold runs. Delaying a sample by 2.1 seconds in GDB produced `timed_out` without payload, followed by `stopped` on the same connection. These are broker socket totals only.
 
 **W4c · Last verified export comparison (Partial).** Debug `bc1c93af85aa6bff92b3f6f5e937685bc9599aedb44f731fba666d1b57e103e7`: five Draft/parallel-reader tests, eleven history controls, `scripts/rust-resources.py` (memory controller unavailable), Clippy and Dylint passed. PTY and JSON distinguished a match, busy history, interrupted capture and Reset reusing `origin`. GDB paused after receipt A; budget change, verified export B and restoring the exact previous index produced a null comparison with receipt B, then false on refresh. The index does not establish working-file freshness or archive availability.
