@@ -139,7 +139,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay peer channels [--id ID]                 compare channel policies without sending
-  bay peer note|release|receive|list|cancel|reject
+  bay peer note|release|receive|cancel|reject
+  bay peer list PEER_UUID [--pending]         local reviews first by expiry with --pending
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection

@@ -428,6 +428,23 @@ impl Store {
                 }
                 Ok(record.view(a))
             }
+            Action::Pending => {
+                let mut rows: Vec<_> = self
+                    .journal
+                    .items
+                    .values()
+                    .filter(|r| {
+                        let e = &r.envelope;
+                        e.pair(a, b)
+                            && ((e.source.id == a && r.state == State::PendingLocal)
+                                || (e.target.id == a
+                                    && r.state == State::Staged
+                                    && r.staged_receipt.is_some()))
+                    })
+                    .collect();
+                rows.sort_unstable_by_key(|r| (r.envelope.expires_at, r.envelope.exchange_id));
+                Ok(Value::Array(rows.into_iter().map(|r| r.view(a)).collect()))
+            }
             Action::List => Ok(Value::Array(
                 self.journal
                     .items

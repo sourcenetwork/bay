@@ -1329,6 +1329,10 @@ ttl_seconds = 300
     assert_eq!(report["channels"][0]["type"], "files.v1");
     assert!(!report.to_string().contains("share/report"));
     assert!(!f.root.join("peers").exists());
+    let pending =
+        |actor: &str, peer: &str| f.json(&["peer", "--id", actor, "list", peer, "--pending"]);
+    assert_eq!(pending(&b, a), serde_json::json!([]));
+    assert!(!f.root.join("peers").exists());
     fs::write(sender.join("project/share/report"), "later").unwrap();
     let offered = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
     assert_eq!(offered["hex"], "7361766564006279746573");
@@ -1336,6 +1340,10 @@ ttl_seconds = 300
     let exchange = offered["exchange_id"].as_str().unwrap();
     let release = offered["plan_id"].as_str().unwrap();
     let accept = ["peer", "--id", &b, "accept-file", a, exchange];
+    assert_eq!(pending(a, &b)[0]["exchange_id"], exchange);
+    let unrelated = f.ok(&["enroll", "other", "--empty", "--yes"]);
+    assert_eq!(pending(a, &unrelated), serde_json::json!([]));
+    assert_eq!(pending(&b, a), serde_json::json!([]));
     f.bad(&accept);
     f.ok(&[
         "peer",
@@ -1347,6 +1355,11 @@ ttl_seconds = 300
         "--confirm",
         release,
     ]);
+    assert_eq!(pending(a, &b), serde_json::json!([]));
+    let inbox = pending(&b, a);
+    assert_eq!(inbox[0]["exchange_id"], exchange);
+    assert_eq!(pending(&b, &unrelated), serde_json::json!([]));
+    assert!(inbox[0].get("hex").is_none() && inbox[0].get("path").is_none());
     f.bad(&["peer", "--id", &b, "receive", a, exchange, "-n"]);
     f.bad(&accept);
     std::os::unix::fs::symlink(f.src.join("share"), project.join("share")).unwrap();
@@ -1411,6 +1424,8 @@ ttl_seconds = 300
     );
     let received: Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(fs::read(&incoming).unwrap(), b"saved\0bytes");
+    assert_eq!(pending(&b, a), serde_json::json!([]));
+    assert_eq!(pending(a, &b), serde_json::json!([]));
     assert_eq!(
         incoming.metadata().unwrap().permissions().mode() & 0o777,
         0o600

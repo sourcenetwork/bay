@@ -2,6 +2,44 @@ use super::*;
 use std::cell::Cell;
 
 #[test]
+fn pending_reviews_follow_the_acting_endpoint_and_earliest_expiry() -> Result<()> {
+    let p = Pair::new();
+    let empty = serde_json::json!([]);
+    assert_eq!(p.act(p.a, Action::Pending, 99)?, empty);
+    assert!(!p.root.path().join("peers").exists());
+    let (id, plan) = p.prepare();
+    let next = p.act(
+        p.a,
+        Action::Note {
+            channel: "review",
+            text: Zeroizing::new("second".into()),
+        },
+        101,
+    )?;
+    let pending = p.act(p.a, Action::Pending, 102)?;
+    assert_eq!(pending[0]["exchange_id"], id.to_string());
+    assert_eq!(pending[1]["exchange_id"], next["exchange_id"]);
+    assert!(!pending.to_string().contains("escaped_text"));
+    assert_eq!(p.act(p.b, Action::Pending, 102)?, empty);
+    let staged = p.act(p.a, Action::Release(id, Some(&plan)), 103)?;
+    assert_eq!(
+        p.act(p.b, Action::Pending, 104)?,
+        serde_json::json!([staged])
+    );
+    let sender = p.act(p.a, Action::Pending, 104)?;
+    assert_eq!(sender.as_array().unwrap().len(), 1);
+    p.act(p.b, Action::Reject(id), 105)?;
+    assert_eq!(p.act(p.b, Action::Pending, 105)?, empty);
+    assert_eq!(p.act(p.a, Action::Pending, 105)?, sender);
+    let clock = Cell::new(160);
+    let result = Host::lock(p.root.path(), &p.ws(p.a), p.b)?
+        .execute(Action::Pending, || Ok(clock.replace(161)));
+    assert!(matches!(result, Err(Error::Replay)));
+    assert_eq!(p.act(p.a, Action::Pending, 161)?, empty);
+    Ok(())
+}
+
+#[test]
 fn expiry_at_delivery_or_display_retires_custody_before_returning() -> Result<()> {
     for released in [false, true] {
         let p = Pair::new();
@@ -40,7 +78,7 @@ fn expiry_at_delivery_or_display_retires_custody_before_returning() -> Result<()
 
 #[test]
 fn changed_sender_or_recipient_withholds_preview_and_retires_earlier_plan() -> Result<()> {
-    for sender in [true, false] {
+    for (sender, pending) in [(true, false), (false, false), (true, true), (false, true)] {
         let p = Pair::new();
         let (id, plan) = p.prepare();
         p.act(p.a, Action::Release(id, Some(&plan)), 101)?;
@@ -51,7 +89,12 @@ fn changed_sender_or_recipient_withholds_preview_and_retires_earlier_plan() -> R
         let changed = Cell::new(false);
         let ws = p.ws(p.b);
         let host = Host::lock(p.root.path(), &ws, p.a)?;
-        let result = host.execute(Action::Receive(id, None), || {
+        let action = if pending {
+            Action::Pending
+        } else {
+            Action::Receive(id, None)
+        };
+        let result = host.execute(action, || {
             if !changed.replace(true) {
                 put(&path, b"withdrawn");
             }

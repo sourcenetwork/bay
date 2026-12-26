@@ -2077,10 +2077,13 @@ The first review produces an exchange ID and release plan. The receiver independ
 ```sh
 bay peer --id "$sender" list "$receiver"
 bay peer --id "$receiver" list "$sender"
+bay peer --id "$receiver" list "$sender" --pending
 bay peer --id "$sender" cancel "$receiver" "$exchange"
 ```
 
 A sender sees `staged` as a historical receipt, not a live inbox status. Check `expires_at` separately. Neither expiry nor a policy change reveals whether the receiver acted. Cancel closes any remaining local offer. For a staged exchange, `cancelled` acknowledges the sender's request even if the recipient already acted. It cannot recall bytes, reverse an import or overwrite the recipient's decision.
+
+**What needs my review?** `list OTHER_UUID --pending` shows your unreleased offers and the other Bay's staged offers awaiting your decision, earliest deadline first. An unreleased offer stays invisible to its recipient. Once released it leaves the sender's queue regardless of the receiver's decision. Like `list`, this can retire expired or revoked offers. It does not open payloads, display file paths or grant approval. Use `release`, `receive` or `accept-file` with `-n` to review one exchange. After an interrupted file import, check checkpoint receipts first: pending journal settlement does not mean the file is absent.
 
 ### Offer a saved file to another Draft
 

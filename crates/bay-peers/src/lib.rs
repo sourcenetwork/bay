@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file TARGET_UUID CHANNEL CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error("peer requires distinct, canonical local workspace UUIDs")]
@@ -126,6 +126,7 @@ enum Action<'a> {
     Cancel(Uuid),
     Reject(Uuid),
     List,
+    Pending,
 }
 
 fn parse<R>(args: &[String], input: R) -> Result<(Uuid, Action<'_>)>
@@ -171,6 +172,7 @@ where
         ("cancel", [id]) => Action::Cancel(uuid(id)?),
         ("reject", [id]) => Action::Reject(uuid(id)?),
         ("list", []) => Action::List,
+        ("list", [flag]) if flag == "--pending" => Action::Pending,
         _ => return Err(Error::Usage),
     };
     Ok((other, action))
@@ -238,7 +240,7 @@ impl<'a> Host<'a> {
                 Action::File { channel, .. } => {
                     actor.file_path(&peer, channel)?;
                 }
-                Action::List => return Ok(Value::Array(Vec::new())),
+                Action::List | Action::Pending => return Ok(Value::Array(Vec::new())),
                 _ => return Err(Error::Replay),
             }
             (
@@ -267,6 +269,7 @@ impl<'a> Host<'a> {
         };
         // Never publish a stale preview or staging acknowledgment. A completed
         // receive/import, cancellation or rejection reports the actual decision.
+        let pending = matches!(action, Action::Pending);
         let publish = !matches!(
             action,
             Action::List
@@ -295,7 +298,17 @@ impl<'a> Host<'a> {
         }
         let view = result?;
         if publish {
-            let expires = view["expires_at"].as_u64().ok_or(Error::Custody)?;
+            // Pending rows are ordered by deadline. If the earliest has
+            // expired during publication, withhold the entire stale queue.
+            let first = if pending {
+                let Some(first) = view.as_array().ok_or(Error::Custody)?.first() else {
+                    return Ok(view);
+                };
+                first
+            } else {
+                &view
+            };
+            let expires = first["expires_at"].as_u64().ok_or(Error::Custody)?;
             if let Err(error) = consent.recheck(&mut store.journal, expires) {
                 store.commit()?;
                 return Err(error);
