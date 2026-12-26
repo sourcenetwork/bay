@@ -60,7 +60,14 @@ fn amount(value: Option<f64>) -> String {
     bytes(value.map(|n| n as u64))
 }
 
-pub(super) fn render(window: &Window, offset: usize, width: usize) -> Vec<String> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum View {
+    Values,
+    Usage,
+    Pressure,
+}
+
+pub(super) fn render(window: &Window, offset: usize, width: usize, view: View) -> Vec<String> {
     let chart = Chart::new(window, offset, width);
     let now = now_ms();
     let selected = window.0[window.0.len() - 1 - offset].aged(now);
@@ -78,6 +85,21 @@ pub(super) fn render(window: &Window, offset: usize, width: usize) -> Vec<String
         ),
         "_ zero | 1-9 to row peak | ? no data".into(),
     ];
+    if view == View::Pressure {
+        rows[2] = "PSI 10s | _ zero | 1-9 row peak | ? no data".into();
+        rows.extend(chart.series("Run CPU", |s| s.scope?.pressure.cpu, percent));
+        rows.extend(chart.series("Host CPU", |s| s.host.pressure.cpu, percent));
+        rows.extend(chart.series("Run RAM", |s| s.scope?.pressure.memory, percent));
+        rows.extend(chart.series("Host RAM", |s| s.host.pressure.memory, percent));
+        rows.extend(chart.series("Run I/O", |s| s.scope?.pressure.io, percent));
+        rows.extend(chart.series("Host I/O", |s| s.host.pressure.io, percent));
+        rows.push("Time with at least one task stalled.".into());
+        rows.push(format!(
+            "Not utilization. {}s hidden on right.",
+            WINDOW - chart.end
+        ));
+        return rows;
+    }
     rows.extend(chart.series("Run CPU", |s| s.scope?.cpu_percent, percent));
     rows.extend(chart.series("Run RAM", |s| Some(s.scope?.memory_bytes? as f64), amount));
     rows.extend(chart.series(

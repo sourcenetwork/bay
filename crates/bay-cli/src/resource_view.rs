@@ -24,6 +24,7 @@ pub(crate) mod recovery;
 mod storage;
 pub(crate) mod traffic;
 mod trends;
+use trends::View;
 
 const PERIOD: Duration = Duration::from_secs(1);
 const WINDOW: usize = 60;
@@ -135,7 +136,11 @@ fn bytes(n: Option<u64>) -> String {
     unreachable!()
 }
 fn percent(n: Option<f64>) -> String {
-    n.map_or_else(|| "?".into(), |v| format!("{v:.1}%"))
+    match n {
+        None => "?".into(),
+        Some(v) if v > 0. && v < 0.1 => "<0.1%".into(),
+        Some(v) => format!("{v:.1}%"),
+    }
 }
 fn lines(s: &Sample) -> Vec<String> {
     let host = &s.host;
@@ -152,7 +157,7 @@ fn lines(s: &Sample) -> Vec<String> {
             percent(host.cpu_busy_percent)
         ),
         format!(
-            "Host PSI 10s   CPU {}  RAM {}  I/O {}",
+            "Host PSI 10s CPU {} RAM {} I/O {}",
             percent(host.pressure.cpu),
             percent(host.pressure.memory),
             percent(host.pressure.io)
@@ -194,7 +199,7 @@ fn lines(s: &Sample) -> Vec<String> {
                 bytes(m.write_bytes_per_second)
             ),
             format!(
-                "Run PSI 10s    CPU {}  RAM {}  I/O {}",
+                "Run PSI 10s  CPU {} RAM {} I/O {}",
                 percent(m.pressure.cpu),
                 percent(m.pressure.memory),
                 percent(m.pressure.io)
@@ -259,7 +264,7 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
     let mut offset = 0usize;
     let mut scroll = 0usize;
     let mut frozen = false;
-    let mut chart = false;
+    let mut view = View::Values;
     loop {
         let (width, height) = terminal::size()?;
         let limit = usize::from(width.saturating_sub(2));
@@ -294,8 +299,9 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
         }
         let len = window.0.len();
         let reading = window.0[len - 1 - offset].aged(now_ms());
+        let chart = view != View::Values;
         let rows = if chart {
-            trends::render(&window, offset, limit)
+            trends::render(&window, offset, limit, view)
         } else {
             lines(&reading)
         };
@@ -321,8 +327,20 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
             execute!(out, cursor::MoveTo(0, height - 2))?;
             write!(out, " Space freeze  ←/→ sample  j/k rows  w recovery")?;
             execute!(out, cursor::MoveTo(0, height - 1))?;
-            let toggle = if chart { "values" } else { "trends" };
-            write!(out, " t {toggle} s storage b traffic R Esc Read only")?;
+            let toggle = if view == View::Usage {
+                "values"
+            } else {
+                "trends"
+            };
+            let pressure = if view == View::Pressure {
+                "values"
+            } else {
+                "PSI"
+            };
+            write!(
+                out,
+                " t {toggle} p {pressure} s disk b traffic Esc Read only"
+            )?;
         }
         out.flush()?;
         drop(out);
@@ -357,8 +375,13 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
                     storage::Storage::show(ws, cfg)?;
                     due = Instant::now();
                 }
-                KeyCode::Char('t') if k.modifiers.is_empty() => {
-                    chart = !chart;
+                KeyCode::Char(c @ ('t' | 'p')) if k.modifiers.is_empty() => {
+                    let target = if c == 't' {
+                        View::Usage
+                    } else {
+                        View::Pressure
+                    };
+                    view = if view == target { View::Values } else { target };
                     scroll = 0;
                 }
                 KeyCode::Left => {
@@ -405,7 +428,7 @@ mod tests {
             window.push(reading);
         }
         for width in [48, 78] {
-            let rows = trends::render(&window, 1, width);
+            let rows = trends::render(&window, 1, width, View::Usage);
             assert!(rows[3].ends_with("_5?9"));
             assert_eq!(rows[1].find('^'), rows[3].find('5'));
             assert!(rows[4].contains("at ^ 50.0%   peak 100.0%"));
@@ -424,7 +447,7 @@ mod tests {
             window.push(value);
         }
         for offset in 0..3 {
-            let rows = trends::render(&window, offset, 48);
+            let rows = trends::render(&window, offset, 48, View::Usage);
             assert!(rows[12].contains("peak 75.0%"));
             assert!(rows.last().unwrap().contains(if offset == 0 {
                 "0s hidden"
@@ -432,6 +455,42 @@ mod tests {
                 "22s hidden"
             }));
         }
+    }
+
+    #[test]
+    fn pressure_pairs_stalls_not_utilization_or_missing_counters() {
+        let mut window = Window::default();
+        let mut sample = resources::stopped(Uuid::new_v4());
+        sample.monotonic_ms = 1000;
+        sample.host.cpu_busy_percent = Some(99.);
+        sample.host.pressure = resources::Pressure {
+            cpu: Some(0.),
+            memory: Some(0.04),
+            io: None,
+        };
+        let mut scope = Metrics::default();
+        scope.pressure.cpu = Some(2.);
+        scope.pressure.io = Some(4.);
+        sample.scope = Some(scope);
+        window.push(sample);
+        sample.monotonic_ms = 3000;
+        sample.host.pressure.cpu = Some(8.);
+        sample.scope.as_mut().unwrap().pressure.cpu = Some(6.);
+        window.push(sample);
+        let rows = trends::render(&window, 1, 48, View::Pressure);
+        assert!(rows[3].ends_with("3?9"));
+        assert!(rows[4].contains("at ^ 2.0%   peak 6.0%"));
+        assert!(rows[5].ends_with("_?9"));
+        assert!(rows[6].contains("at ^ 0.0%   peak 8.0%"));
+        assert!(rows[8].contains("at ^ ?   peak ?"));
+        assert!(rows[10].contains("at ^ <0.1%   peak <0.1%"));
+        assert!(
+            lines(&sample)
+                .iter()
+                .any(|row| row.contains("RAM <0.1% I/O ?"))
+        );
+        assert!(rows[12].contains("at ^ 4.0%"));
+        assert!(rows[14].contains("at ^ ?   peak ?"));
     }
 
     #[test]
