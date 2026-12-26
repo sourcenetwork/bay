@@ -577,6 +577,10 @@ bay entry select NEW_ID   # optional, after inspecting the recovered conversatio
 
 Use the same workspace, native adapter and working directory. Restore writes a new plaintext conversation into the private home. It does not overwrite, select or start it. The preview names the new ID. After a lost response check that ID rather than assuming the import failed. The key is not installed in the workspace.
 
+**Occupied or reserved ID.** Repeating the same review can produce the same destination ID. Both preview and confirmation refuse if it is in use. History shows the conflict instead of offering confirmation. Keep the existing journal, recovered note and sidecars. Check `bay entry status --id UUID` for the current selection; it is not a list of imports. Compare the ID with the previous import result and inspect the native journal before selecting it. Occupancy alone proves neither a complete import nor a file restore. For a combined restore, inspect `bay checkpoint receipts --id UUID` and the current files before deciding whether to restore files separately. Use an independent offline fork if the original recovery is incomplete.
+
+For a stopped guest, the refusal shows the guest selection separately from the occupied ID. Inspect its native journal before retrying. Host `entry status` reports guest management, not the guest's selection.
+
 After `bay fork`, use `bay ancestry --id recovered` to find the source point. Preview `bay restore POINT --id recovered --session-only --ancestry --key "$keys/session" -n` and confirm with its own `--confirm PLAN_ID`. This copies only a new conversation into the fork's private home; the offline shell remains the default. Reinstall and approve the harness separately. There is no combined file restore from ancestry.
 
 **Changed the default to a shell or moved to another subfolder?** Save the original adapter and project-relative directory alongside the checkpoint ID. Normally Bay uses the current entry or the fork's archived entry. If that changed, provide both original values on preview and confirmation. For example, for Pi started at the project root:

@@ -800,16 +800,35 @@ impl Custody<'_> {
         let replace = files
             .as_ref()
             .is_some_and(|review| review.changes.before_sha256 != review.changes.after_sha256);
+        let import_error = |error| match error {
+            bay_entry::Error::Collision => Error::ImportOccupied {
+                id: new_id.clone(),
+                guidance: if cfg.barrier.private_kernel() {
+                    format!(
+                        "Guest selection: {}. Inspect the guest journal before retrying.",
+                        current.as_deref().unwrap_or("none")
+                    )
+                } else {
+                    format!("Check selection: bay entry status --id {}", cfg.id)
+                },
+            },
+            other => Error::Session(other),
+        };
         let Some(approval) = &opts.review.confirm else {
             let effect = if opts.new_bay.is_some() {
                 "Create a separate offline Draft with a shell and a fresh selected conversation. No host binding, credentials, tools, grants or previous history. The source is unchanged."
-            } else if files.is_some() && !replace {
+            } else if files.is_none() {
+                "Import a new plaintext conversation in private home. Existing conversations and selection stay unchanged. No workspace or host files will change."
+            } else if !replace {
                 "Import a new plaintext conversation into private home without selecting it. Project files already match. No file replacement or new Undo receipt."
             } else {
                 "Import a new plaintext conversation into private home without selecting it. Existing conversations remain. If requested, restore files second; the new conversation remains if that restore fails."
             };
-            let (inventory, recorded_stop_reason) =
-                bay_entry::snapshot_inspection(&data, kind, &cwd)?;
+            let (inventory, recorded_stop_reason) = if opts.new_bay.is_some() {
+                bay_entry::snapshot_inspection(&data, kind, &cwd)?
+            } else {
+                bay_entry::preview_import(ws, &data, kind, &cwd, &new_id).map_err(import_error)?
+            };
             return Ok(
                 json!({"plan_id":hash,"workspace":cfg.id,"point":point.id,"adapter":kind,"conversation":id,"bytes":data.len(),"new_id":new_id,"selected":current,
                 "inventory":inventory,"recorded_stop_reason":recorded_stop_reason,"source":point.workspace,"cwd":cwd,
@@ -828,7 +847,7 @@ impl Custody<'_> {
         let capture = files
             .as_ref()
             .map(|review| actions::restore_capture(ws, cfg, review));
-        bay_entry::import_snapshot(ws, &data, kind, &cwd, &new_id)?;
+        bay_entry::import_snapshot(ws, &data, kind, &cwd, &new_id).map_err(import_error)?;
         if let Some(files) = files {
             bay_history::restore_reviewed(
                 ws,

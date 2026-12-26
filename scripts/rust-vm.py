@@ -567,6 +567,13 @@ def draft_entry(lab, key, image, agent):
         require(preview['conversation'] == preview['selected'] == record['ID'], 'guest selection drifted')
         result = json.loads(lab.bay(*restore, '--confirm', preview['plan_id']).stdout)
         require(result['imported'] != record['ID'] == result['selected'], 'import replaced guest selection')
+        for options in (['-n'], ['--confirm', preview['plan_id']]):
+            denied = lab.bay(*restore, *options, expect=False)
+            require(denied.returncode and not denied.stdout and result['imported'] in denied.stderr
+                    and 'Guest selection: ' + record['ID'] in denied.stderr
+                    and 'bay entry status' not in denied.stderr, 'incorrect guest collision guidance')
+        require(json.loads((ws / 'home/.bay/terminal.json').read_text()) == record,
+                'duplicate import changed guest selection')
         session = record['ID']
     lab.note('draft-native-cold-open', agent=agent, project=ident)
 

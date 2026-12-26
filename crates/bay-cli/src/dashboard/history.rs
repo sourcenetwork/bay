@@ -840,6 +840,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     };
                     message = match result {
                         Ok(status) => status,
+                        Err(e @ crate::Error::ImportOccupied { .. }) => {
+                            pager("Restore / Occupied ID", &e.to_string())?;
+                            " Import refused: check the existing conversation".into()
+                        }
                         Err(e) => format!(" Restore failed: {e}"),
                     };
                 }

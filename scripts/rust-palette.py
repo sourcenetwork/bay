@@ -739,6 +739,8 @@ def mixed_history(bay, base, env, run):
         for _ in range(12):
             frame = ui.step(key, b'Private home only', b'other key')
             reason_seen |= b'Journal stop reason: error' in frame
+            assert b'restore files second' not in frame and b'If requested' not in frame
+            assert all(line.strip() != b'.' for line in frame.splitlines())
             assert b'private-prefix' not in frame and b'private-503' not in frame
             assert all(len(line) < 60 for line in frame.splitlines())
             if b'Y confirm restore' in frame:
@@ -750,6 +752,13 @@ def mixed_history(bay, base, env, run):
         ui.step(b'Y', b'not selected')
         assert len(list(sessions.rglob('*.jsonl'))) == 1
         assert selection == run('entry', 'status', '--id', ident)
+        ui.step(b'rjj', b'> Conversation only')
+        duplicate = ui.step(ENTER, b'Restore / Occupied ID', b'bay entry status', BACK)
+        assert b'Fresh conversation' not in duplicate and b'Y confirm' not in duplicate
+        assert b'private-' not in duplicate
+        assert next(sessions.rglob('*.jsonl')).stem.split('_')[-1].encode() in duplicate
+        ui.step(ESC, b'Import refused')
+        assert len(list(sessions.rglob('*.jsonl'))) == 1
         receipts = run('checkpoint', 'receipts', '--id', ident)
         ui.step(b'rj', b'> Everything')
         key = ENTER

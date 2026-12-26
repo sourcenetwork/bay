@@ -567,30 +567,81 @@ impl Package<'_> {
     }
 }
 
+fn destination(
+    root: &File,
+    sessions: Sessions,
+    cwd: &str,
+    package: &Package<'_>,
+    new_id: &str,
+    create: bool,
+) -> Result<Option<File>> {
+    if !valid_id(new_id) {
+        return Err(Error::Id);
+    }
+    let reserved = match sessions {
+        Omp => omp::reserved(root, new_id)?,
+        Pi => pi::reserved(root, new_id)?,
+    };
+    if new_id == package.journal.id || reserved {
+        return Err(Error::Collision);
+    }
+    if package.note.is_some()
+        && history::below(root, &Path::new(RECOVERED_NOTES).join(new_id), OFlags::PATH)?.is_some()
+    {
+        return Err(Error::Collision);
+    }
+    let bucket;
+    let path = match sessions {
+        Omp => {
+            bucket = omp::bucket(cwd);
+            bucket.as_str()
+        }
+        Pi => sessions.root(),
+    };
+    let dir = if create {
+        Some(history::private_dir(root, path)?)
+    } else {
+        history::below(root, Path::new(path), history::DIRECTORY)?
+    };
+    history::require_unused(root, sessions, new_id, cwd)?;
+    if let Some(dir) = &dir {
+        // Here a matching sidecar belongs to the destination, possibly
+        // from an interrupted import. Source validation stays unchanged.
+        check_sidecars(dir, &package.journal.filename(new_id), None, false).map_err(|error| {
+            match error {
+                Error::Attachment => Error::Collision,
+                other => other,
+            }
+        })?;
+    }
+    Ok(dir)
+}
+
+/// Check the actual import namespace without creating the native history directory.
+/// This is not a reservation. Import repeats these checks under exclusive custody.
+pub fn preview_import(
+    ws: &Path,
+    data: &[u8],
+    kind: &str,
+    cwd: &str,
+    new_id: &str,
+) -> Result<(serde_json::Value, Option<&'static str>)> {
+    let sessions = adapter(kind, cwd)?;
+    let package = decode(data, Some((sessions, cwd)))?;
+    let root = history::workspace(ws)?;
+    destination(&root, sessions, cwd, &package, new_id, false)?;
+    Ok((inventory(&package), package.journal.recorded_stop_reason))
+}
+
 /// Import under the exclusive stopped-workspace lock. Never replace a journal,
 /// change an entry selection, or make an already selected lazy ID materialize.
 /// Notes go to `/home/dev/.bay/recovered-notes/<new_id>`, never the live note.
 pub fn import_snapshot(ws: &Path, data: &[u8], kind: &str, cwd: &str, new_id: &str) -> Result<()> {
     let sessions = adapter(kind, cwd)?;
-    if !valid_id(new_id) {
-        return Err(Error::Id);
-    }
     let package = decode(data, Some((sessions, cwd)))?;
     let root = history::workspace(ws)?;
-    let reserved = match sessions {
-        Omp => omp::reserved(&root, new_id)?,
-        Pi => pi::reserved(&root, new_id)?,
-    };
-    if new_id == package.journal.id || reserved {
-        return Err(Error::Collision);
-    }
-    let dir = match sessions {
-        Omp => history::private_dir(&root, &omp::bucket(cwd))?,
-        Pi => history::private_dir(&root, sessions.root())?,
-    };
-    history::require_unused(&root, sessions, new_id, cwd)?;
+    let dir = destination(&root, sessions, cwd, &package, new_id, true)?.ok_or(Error::Missing)?;
     let name = package.journal.filename(new_id);
-    check_sidecars(&dir, &name, None, false)?;
     let path = pinned(&dir);
     let mut file = NamedTempFile::new_in(&path)?;
     package.journal.write_as(&mut file, new_id)?;

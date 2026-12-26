@@ -8,6 +8,10 @@ pub(crate) enum Error {
     Refused(String),
     #[error("busy: {0:?}")]
     Busy(std::path::PathBuf),
+    #[error(
+        "Conversation ID occupied or reserved: {id}\nPreserve the journal, sidecars and recovered note.\n{guidance}\nAn occupied ID does not prove a complete import or file restore."
+    )]
+    ImportOccupied { id: String, guidance: String },
     #[error("{0}")]
     Io(#[from] io::Error),
     #[error(transparent)]

@@ -6321,6 +6321,9 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     assert_eq!(read(&hello), "newer draft");
     assert!(read(&first).contains("newer conversation"));
     let recovered = imported["imported"].as_str().unwrap();
+    let duplicate = f.run(&[&restore[..], &["-n"]].concat());
+    assert!(!duplicate.status.success() && duplicate.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains(recovered));
     let raw = read(
         &fs::read_dir(&history)
             .unwrap()

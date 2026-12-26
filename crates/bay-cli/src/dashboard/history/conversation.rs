@@ -290,15 +290,9 @@ fn approve(title: &str, point: &Point, plan: Preview) -> Result<Option<String>> 
             "New Bay: {} (offline Draft, shell startup)",
             name.escape_default()
         ));
-        lines.push("Conversation selected in the new Bay only. Original Bay unchanged.".into());
-    } else {
-        lines.push("New conversation not selected. Current selection unchanged.".into());
-        if plan.files.is_none() {
-            lines.push("No workspace or host files will change.".into());
-        }
     }
     lines.push(plan.effect);
-    lines.push("Conversation inventory (restored as plaintext in private home):".into());
+    lines.push("Conversation inventory (plaintext in private home):".into());
     if plan.inventory.contains_key("private_note_bytes") {
         lines.push("Private note copy (live note unchanged):".into());
         lines.push(format!("  /home/dev/.bay/recovered-notes/{}", plan.new_id));
@@ -322,7 +316,14 @@ pub(super) fn confirm_pages(
 ) -> Result<bool> {
     let (width, height) = size;
     require!(width >= 60 && height >= 12, "Enlarge terminal for review");
-    let rows = super::super::exchange::wrap(lines.iter().map(String::as_str), width)?;
+    let mut rows = Vec::new();
+    for line in lines {
+        require!(
+            line.is_ascii() && !line.bytes().any(|b| b.is_ascii_control()),
+            "Cannot render review safely"
+        );
+        super::super::details::wrap(&mut rows, line, usize::from(width - 2));
+    }
     let pages = rows.chunks(usize::from(height - 4));
     let total = pages.len();
     let mut out = io::stdout().lock();

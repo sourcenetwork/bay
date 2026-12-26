@@ -207,7 +207,16 @@ fn private_imports_share_registry_but_exclude_competing_workspace_writers() {
                 let status: Value =
                     serde_json::from_str(&lab.ok(&["entry", "status", "--id", name])).unwrap();
                 assert_eq!(status["conversation"]["will_resume"], id.as_str());
-                lab.refused(&confirm);
+                for attempt in [&confirm[..], &[&args[..], &["-n"]].concat()] {
+                    let error = lab.refused(attempt);
+                    assert!(
+                        error.contains("ID occupied")
+                            && error.contains(fresh)
+                            && error.contains(&format!("bay entry status --id {id}")),
+                        "{error}"
+                    );
+                    assert!(!error.contains("_busy]") && !error.contains("plan_id"));
+                }
                 assert_eq!(fs::read_dir(sessions).unwrap().count(), 2);
             });
         }

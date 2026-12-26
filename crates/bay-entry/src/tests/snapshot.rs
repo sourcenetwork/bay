@@ -144,7 +144,13 @@ fn omp_round_trip_preserves_slots_branches_and_only_verified_attachments() -> Re
     assert!(!data.windows(private.len()).any(|v| v == private.as_bytes()));
     let to = tempdir()?;
     let target = to.path();
+    preview_import(target, &data, "omp", CWD, NEW)?;
+    assert!(!target.join("home").exists());
     import_snapshot(target, &data, "omp", CWD, NEW)?;
+    assert!(matches!(
+        preview_import(target, &data, "omp", CWD, NEW),
+        Err(Error::Collision)
+    ));
     assert_eq!(selected(target, "omp")?, None);
     assert_eq!(fs::read(target.join(BLOBS).join(&hash))?, bytes);
     let file = target
@@ -174,6 +180,7 @@ fn pi_import_preserves_selection_and_never_reuses_a_lazy_or_existing_id() -> Res
     let data = snapshot(ws, "pi", OTHER, CWD)?;
     let lazy = prepare(ws, "pi", &[], CWD)?[6].clone();
     for bad in [&lazy[..], OTHER, "../bad"] {
+        assert!(preview_import(ws, &data, "pi", CWD, bad).is_err());
         assert!(import_snapshot(ws, &data, "pi", CWD, bad).is_err());
     }
     fs::write(ws.join("home/.bay/pi-active"), NEW)?;
@@ -237,6 +244,10 @@ fn pi_private_note_is_explicit_bounded_and_never_overwrites_current_state() -> R
     fs::create_dir_all(recovered.parent().unwrap())?;
     fs::write(target.join(NOTE), "current")?;
     fs::write(&recovered, "another recovery")?;
+    assert!(matches!(
+        preview_import(target, &data, "pi", CWD, NEW),
+        Err(Error::Collision)
+    ));
     assert!(matches!(
         import_snapshot(target, &data, "pi", CWD, NEW),
         Err(Error::Collision)
@@ -507,7 +518,14 @@ fn write_history_is_preserved_without_applying_edits_or_adopting_orphans() -> Re
         .join(format!("2026-12-16T00-06-52-683Z_{NEW}"));
     fs::create_dir_all(&output)?;
     fs::write(output.join("changes.jsonl"), "unrelated")?;
-    assert!(import_snapshot(target, &data, "omp", CWD, NEW).is_err());
+    assert!(matches!(
+        preview_import(target, &data, "omp", CWD, NEW),
+        Err(Error::Collision)
+    ));
+    assert!(matches!(
+        import_snapshot(target, &data, "omp", CWD, NEW),
+        Err(Error::Collision)
+    ));
     assert_eq!(fs::read(output.join("changes.jsonl"))?, b"unrelated");
     assert!(!target.join(BLOBS).exists());
     fs::remove_dir_all(&output)?;
