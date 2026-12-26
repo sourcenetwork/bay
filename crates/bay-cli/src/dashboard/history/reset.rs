@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::path::Path;
 
 pub(super) enum Outcome {
-    Replaced,
+    Replaced { cleanup_pending: bool },
     Unchanged(&'static str),
 }
 
@@ -71,6 +71,10 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
         return Ok(Outcome::Unchanged(" Cancelled"));
     }
     let _guard = locked()?;
-    actions::reset_commit(ws, &cfg, &id)?;
-    Ok(Outcome::Replaced)
+    let cleanup_pending = match actions::reset_commit(ws, &cfg, &id) {
+        Ok(()) => false,
+        Err(crate::Error::History(bay_history::Error::Cleanup(_))) => true,
+        Err(error) => return Err(error),
+    };
+    Ok(Outcome::Replaced { cleanup_pending })
 }

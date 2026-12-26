@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Reset receipt survival (Partial).** Debug `6adb30f3577f7888c6f93235fb3b9e9889e167efdfc295ed8a1be0c3b0eddb57`: seven history and three Draft tests, palette PTY, Clippy and Dylint passed. SIGKILL at marker, manifest, staged index, rename, publication and both collection steps preserved the old or new verified paired generation and receipt-only bytes. Missing Undo data after review blocked replacement. A GDB PTY exercise obstructed capture-marker removal after commit: History reported protected Beginning and pending cleanup. Restoring the marker and reopening settled cleanup; `checkpoint verify --all` passed. Not a power-loss test.
+
 **W5 · Start new history (Partial).** Debug `265cdd52fe23a1bde9a3600a292a42757ffaeef42adb755154895e57659e85d0`: five history, three Draft, palette PTY, Clippy and Dylint passed. At 60×12 the console matched the CLI digest, rejected early confirmation, bracketed paste, interrupted settings and changed contents. A refusal retained the selected filtered row. Separate PTYs exercised Live, paired Draft, absent host approval, focus loss, pins and wrong-case confirmation. Editing a synthetic Pi journal during either terminal prompt invalidated approval. Fresh encrypted Beginning verified. No real inference.
 
 **W5 · Detailed rolling review (Partial).** Debug `b5daf12cf23f8179091ad70430de3f6ef31b6379003b1606c90baf3ce12371eb`: three session and four Draft controls, the palette PTY, Clippy and Dylint passed. Explicit reviews showed escaped labels without introducing a second `Review ID:`. A separate host-only and paired exercise preserved the entire list on adoption. Compact explanation omitted both private labels. Detailed and compact serialized impacts matched.

@@ -1303,6 +1303,11 @@ impl Store {
         // Re-open the sealed record and decode every referenced object before
         // publishing any retention decision, including for deduplicated data.
         let verified = self.verified(&id)?;
+        if reset {
+            // Restore receipts survive replacement. Do not retire the old
+            // timeline if its promised extraction data can no longer be read.
+            self.verify_receipts()?;
+        }
         let mut expired = !self.expire(retain).is_empty();
         if self.state.max_storage.is_some() {
             let usage = self.budget(Some(&id))?;

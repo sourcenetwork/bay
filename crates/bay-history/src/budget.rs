@@ -268,7 +268,9 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
         keep.extend(tree.objects().map(str::to_owned));
     }
     for receipt in &store.state.receipts {
-        keep.extend(store.undo_tree(receipt)?.objects().map(str::to_owned));
+        let tree = store.undo_tree(receipt)?;
+        tree.verify(&store.objects)?;
+        keep.extend(tree.objects().map(str::to_owned));
     }
     let mut retiring_bytes = 0;
     let mut changes = None;

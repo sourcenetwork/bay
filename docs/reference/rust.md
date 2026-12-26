@@ -659,6 +659,8 @@ The protected Beginning contains current files and the selected OMP or Pi conver
 
 **Recover files from a retired history.** Reset preserves restore receipts, not every old checkpoint. `bay checkpoint receipts` lists their IDs. `bay checkpoint extract RECEIPT_ID --out NEW_DIRECTORY --receipt` extracts the complete workspace as it was immediately before that restore, including Git metadata. Use an absolute new path under a private directory outside Bay and the original. Review the files separately: the old receipt cannot authorize in-place Undo in the new history.
 
+Reset checks the extraction data before retiring history. Missing or damaged receipt data blocks replacement. **New Beginning protected. Cleanup pending** means the replacement already committed. Don’t reset again. Fix the storage problem, then run `bay checkpoint list` and `bay checkpoint verify --all` while stopped.
+
 The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the approved lock. Edit existing sections rather than duplicating tables. Review with `bay config refresh -n`, then use `bay config refresh --confirm REVIEW_ID`. Changing the candidate invalidates an earlier review.
 
 **Why did this setting win?** On a stopped Bay, `bay config explain` prints approved TOML. `bay config explain --sources` compares active and candidate policy in JSON. Read `candidate_sources` for the winning input: built-in, registry `defaults.toml`, an exact profile revision, or the host-owned workspace `bay.toml`. Later profiles override earlier ones. Entry replaces the entire previous entry, so an omitted command does not leak through. A trigger attributed to `checkpoints.frequency` follows that preset unless explicitly overridden.

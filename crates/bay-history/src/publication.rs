@@ -51,7 +51,15 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
         crate::reset_with_session(ws, Some(&host), &review, "reset-session", b"sealed")?;
         panic!("reset publication stage not reached");
     }
-    for stage in ["staged", "renamed", "published"] {
+    for stage in [
+        "marker",
+        "manifest",
+        "staged",
+        "renamed",
+        "published",
+        "collected-manifests",
+        "collected-objects",
+    ] {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().canonicalize()?;
         let ws = root.join(Uuid::new_v4().to_string());
@@ -62,6 +70,9 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
         }
         fs::write(project.join("note"), "initial")?;
         save(&ws, "origin", None, Some(3))?;
+        fs::write(project.join("note"), "undo only")?;
+        crate::restore(&ws, "origin", false, Some(3))?;
+        let receipt = crate::receipts(&ws)?.remove(0);
         let previous = save(&ws, "manual", None, Some(3))?;
         let original = list(&ws)?[0].history_id.clone();
         fs::write(project.join("note"), "private")?;
@@ -82,7 +93,11 @@ fn interrupted_paired_reset_never_mixes_generations() -> Result<()> {
         assert!(beginning.protected);
         assert_eq!(beginning.id, "origin");
         verify(&ws, "origin")?;
-        if stage == "staged" {
+        let extracted = root.join("before");
+        crate::disk::mkdir(&extracted)?;
+        crate::materialize_receipt(&ws, &receipt.id, &extracted)?;
+        assert_eq!(fs::read(extracted.join("note"))?, b"undo only");
+        if matches!(stage, "marker" | "manifest" | "staged") {
             assert_eq!(points.len(), 2);
             assert_eq!(beginning.history_id, original);
             verify(&ws, &previous)?;

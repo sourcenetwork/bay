@@ -288,6 +288,32 @@ fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry()
 }
 
 #[test]
+fn reset_refuses_lost_extraction_bytes_after_review() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let (tmp, ws) = workspace()?;
+    let bytes = b"only in Undo";
+    fs::write(ws.join("project/file"), bytes)?;
+    bay_history::restore(&ws, "origin", false, Some(3))?;
+    let previous = save(&ws, "manual", None, Some(3))?;
+    let plan = bay_history::reset_impact(&ws, None)?;
+    let index = ws.join("history/index");
+    let original = fs::read(&index)?;
+    let object = ws
+        .join("history/objects")
+        .join(format!("{:x}", Sha256::digest(bytes)));
+    let held = tmp.path().join("held");
+    fs::rename(&object, &held)?;
+    assert!(bay_history::reset_impact(&ws, None).is_err());
+    assert!(bay_history::reset(&ws, None, &plan.review).is_err());
+    assert_eq!(fs::read(&index)?, original);
+    fs::rename(held, object)?;
+    bay_history::reconcile(&ws)?;
+    verify(&ws, &previous)?;
+    assert_eq!(fs::read(ws.join("project/file"))?, b"start");
+    Ok(())
+}
+
+#[test]
 fn reset_counts_retiring_records_once_and_preserves_undo() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let file = ws.join("project/file");

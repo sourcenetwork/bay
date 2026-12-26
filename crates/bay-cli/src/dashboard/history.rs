@@ -806,11 +806,15 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
         match key.code {
             KeyCode::Char('Z') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match reset::review(root, row, &ws) {
-                    Ok(reset::Outcome::Replaced) => {
+                    Ok(reset::Outcome::Replaced { cleanup_pending }) => {
                         points = load()?;
                         filtered = Filter::All;
                         at = 0;
-                        " New Beginning protected. Files unchanged.".into()
+                        if cleanup_pending {
+                            " New Beginning protected. Cleanup pending.".into()
+                        } else {
+                            " New Beginning protected. Files unchanged.".into()
+                        }
                     }
                     Ok(reset::Outcome::Unchanged(status)) => status.into(),
                     Err(crate::Error::Busy(_)) => {
