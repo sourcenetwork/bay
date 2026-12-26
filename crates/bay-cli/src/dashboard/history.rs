@@ -89,8 +89,8 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     }
 }
 
-fn storage(ws: &Path) -> Result<()> {
-    let usage = bay_history::usage(ws)?;
+fn storage(ws: &Path, stopped: bool) -> Result<Option<KeyCode>> {
+    let usage = bay_history::try_usage(ws)?;
     let details = usage.storage.expect("usage includes the storage inventory");
     let budget = usage
         .max_storage
@@ -105,7 +105,11 @@ fn storage(ws: &Path) -> Result<()> {
     );
     let mut out = io::stdout().lock();
     execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-    writeln!(out, " BAY / History / Storage (bytes)\r")?;
+    writeln!(
+        out,
+        " BAY / History / Storage (bytes)  Cleanup pending: {}\r",
+        details.cleanup_pending
+    )?;
     writeln!(out, " Logical checkpoint data: {}\r", usage.logical_bytes)?;
     writeln!(
         out,
@@ -140,15 +144,18 @@ fn storage(ws: &Path) -> Result<()> {
         " Filesystem available: {} bytes\r\n Available inodes: {inodes}\r",
         usage.available_bytes
     )?;
-    write!(
-        out,
-        " Cleanup pending: {} · Any key returns",
-        details.cleanup_pending
-    )?;
+    let actions = if stopped {
+        "Any key returns except: L budget  Z reset"
+    } else {
+        "Any key returns. Editing requires a stopped Bay."
+    };
+    write!(out, " {actions}")?;
     out.flush()?;
     drop(out);
-    let _ = review_key(size)?;
-    Ok(())
+    Ok(match review_key(size)? {
+        Some(code @ KeyCode::Char('L' | 'Z')) if stopped => Some(code),
+        _ => None,
+    })
 }
 
 fn verify(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
@@ -803,7 +810,25 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             }
             _ => message.clear(),
         }
-        match key.code {
+        let code = if key.code == KeyCode::Char('s') && key.modifiers.is_empty() {
+            match storage(&ws, row["phase"] == "stopped") {
+                Ok(Some(action)) => action,
+                Ok(None) => continue,
+                Err(crate::Error::History(bay_history::Error::Filesystem(
+                    rustix::io::Errno::AGAIN,
+                ))) => {
+                    message = " History busy. Wait, then retry s.".into();
+                    continue;
+                }
+                Err(error) => {
+                    message = format!(" Storage unavailable: {error}");
+                    continue;
+                }
+            }
+        } else {
+            key.code
+        };
+        match code {
             KeyCode::Char('Z') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match reset::review(root, row, &ws) {
                     Ok(reset::Outcome::Unchanged(status)) => status.into(),
@@ -985,11 +1010,6 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char(op @ ('d' | 'D')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 if let Err(e) = recovery::compare(&ws, &points[at], op == 'D') {
                     message = format!(" Comparison unavailable: {e}");
-                }
-            }
-            KeyCode::Char('s') => {
-                if let Err(e) = storage(&ws) {
-                    message = format!(" Storage unavailable: {e}");
                 }
             }
             KeyCode::Char('J') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {

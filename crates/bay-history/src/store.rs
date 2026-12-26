@@ -1044,8 +1044,12 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn try_read(ws: &Path) -> Result<Self> {
+        Self::open(ws, FlockOperation::NonBlockingLockShared)
+    }
+
     pub(crate) fn try_settled(ws: &Path) -> Result<Self> {
-        let store = Self::open(ws, FlockOperation::NonBlockingLockShared)?;
+        let store = Self::try_read(ws)?;
         check(!store.cleanup_pending()?, "history cleanup pending")?;
         Ok(store)
     }

@@ -627,6 +627,15 @@ def history_reset(bay, base, env, run):
         ui.step(None, QUIT)
         ui.resize(60, 12)
         ui.step(b'h', b'BAY / History', saved)
+        lock = os.open(project.parent / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            ui.step(b's', b'History busy', b'retry s')
+        finally:
+            os.close(lock)
+        ui.step(b's', b'Any key returns except: L budget  Z reset')
+        ui.step(b'z', b'BAY / History', saved)
+        ui.step(b's', b'Any key returns except: L budget  Z reset')
         ui.step(b'Z', b'Space next page')
         ui.step(b'Y', b'Cancelled')
         review()
@@ -706,6 +715,7 @@ def history_budget(bay, base, env, run):
             assert preview['plan_id'].encode() in b''.join(frame.split())
             ui.step(b'y', b'Saved: ' + verb.encode(), saved)
             assert json.loads(cp('list'))[0]['pinned'] == (verb == 'pin')
+        ui.step(b's', b'Any key returns except: L budget  Z reset')
         review()
         later = cp('--label', 'later')
         ui.step(b'Y', b'Budget not confirmed')
@@ -790,7 +800,7 @@ def mixed_history(bay, base, env, run):
         panel.step(b'h', b'BAY / History', saved)
         usage = json.loads(run('checkpoint', 'usage', '--id', ident))
         minimum = f"Protected + pinned minimum: {usage['protected_and_pinned_bytes']}".encode()
-        storage = panel.step(b's', minimum, b'Rolling only:', b'Any key returns')
+        storage = panel.step(b's', minimum, b'Rolling only:', b'Any key returns except: L budget  Z reset')
         assert len(storage.splitlines()) <= 12 and all(len(line) < 60 for line in storage.splitlines())
         panel.step(ESC, b'BAY / History', saved)
         settings = project.parent / 'bay.toml'
