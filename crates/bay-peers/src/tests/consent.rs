@@ -201,6 +201,51 @@ fn pending_reviews_follow_the_acting_endpoint_and_earliest_expiry() -> Result<()
 }
 
 #[test]
+fn owner_change_during_review_retires_the_old_plan_even_after_repair() -> Result<()> {
+    let p = Pair::new();
+    let (id, plan) = p.prepare();
+    let owner = p.root.path().join("owner");
+    let tick = Cell::new(101);
+    let result = Host::lock(p.root.path(), &p.ws(p.a), p.b)?.execute(Action::Pending, || {
+        if tick.replace(102) == 102 {
+            put(&owner, b"abcdef0123456789abcdef0123456789");
+        }
+        Ok(101)
+    });
+    assert!(matches!(result, Err(Error::Approval)));
+    put(&owner, OWNER.as_bytes());
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&plan)), 102),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+#[test]
+fn successful_pairwise_review_persists_the_publication_second() -> Result<()> {
+    let p = Pair::new();
+    let (id, plan) = p.prepare();
+    let tick = Cell::new(101);
+    let report = Host::lock(p.root.path(), &p.ws(p.a), p.b)?
+        .execute(Action::Pending, || Ok(tick.replace(102)))?;
+    assert_eq!(report[0]["exchange_id"], id.to_string());
+    assert!(matches!(
+        p.act(p.a, Action::Release(id, Some(&plan)), 101),
+        Err(Error::Rollback)
+    ));
+    let unstable = Cell::new(103);
+    let result = Host::lock(p.root.path(), &p.ws(p.a), p.b)?
+        .execute(Action::Pending, || Ok(unstable.replace(unstable.get() + 1)));
+    assert!(matches!(result, Err(Error::Busy)));
+    assert!(matches!(
+        p.act(p.a, Action::Pending, 104),
+        Err(Error::Rollback)
+    ));
+    assert_eq!(p.act(p.a, Action::Pending, 105)?, report);
+    Ok(())
+}
+
+#[test]
 fn expiry_at_delivery_or_display_retires_custody_before_returning() -> Result<()> {
     for released in [false, true] {
         let p = Pair::new();

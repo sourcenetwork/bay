@@ -309,10 +309,13 @@ impl<'a> Host<'a> {
                 &view
             };
             let expires = first["expires_at"].as_u64().ok_or(Error::Custody)?;
-            if let Err(error) = consent.recheck(&mut store.journal, expires) {
-                store.commit()?;
-                return Err(error);
-            }
+            store.confirm_publication(
+                self.root,
+                &owner,
+                [&actor, &peer].into_iter(),
+                &clock,
+                Some(expires),
+            )?;
         }
         Ok(view)
     }

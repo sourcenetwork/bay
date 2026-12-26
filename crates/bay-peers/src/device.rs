@@ -283,25 +283,11 @@ fn process(
     let (packet, endpoint) = result?;
     // Signing, observation and durable publication can outlive consent.
     // Retire a changed binding before any cached answer or receipt escapes.
-    let current = state.journal.recheck(ws, &endpoint, &owner);
-    let published = clock()?;
-    let expired = packet
+    let expires = packet
         .pointer("/body/until")
         .or_else(|| packet.get("expires_at"))
-        .and_then(Value::as_u64)
-        .is_some_and(|ttl| ttl <= published);
-    if current.is_err() || (expired && published > end) {
-        let time = state.journal.advance(published);
-        state.commit()?;
-        time?;
-        current?;
-    }
-    if published < end {
-        return Err(Error::Rollback);
-    }
-    if expired {
-        return Err(Error::Replay);
-    }
+        .and_then(Value::as_u64);
+    state.confirm_publication(root, &owner, std::iter::once(&endpoint), &clock, expires)?;
     Ok(packet)
 }
 

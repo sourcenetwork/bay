@@ -179,6 +179,34 @@ fn lost_answer_is_identical_and_can_be_consumed_only_once() {
 }
 
 #[test]
+fn successful_device_reply_persists_the_publication_second() -> Result<()> {
+    let link = Link::new();
+    let request = link.ask();
+    let times = std::cell::RefCell::new([11, 12, 13, 13].into_iter());
+    let answer = transact(
+        link.sender.root.path(),
+        &link.sender.ws(link.sender.a),
+        &[
+            "answer".into(),
+            link.receiver.a.to_string(),
+            "review".into(),
+        ],
+        &serde_json::to_vec(&request)?,
+        || Ok(times.borrow_mut().next().unwrap()),
+        || Status::Dirty,
+    )?;
+    assert!(matches!(
+        link.call("answer", &request, 12, || unreachable!()),
+        Err(Error::Rollback)
+    ));
+    assert_eq!(
+        link.call("answer", &request, 13, || unreachable!())?,
+        answer
+    );
+    Ok(())
+}
+
+#[test]
 fn expiry_during_publication_survives_clock_rollback() {
     let link = Link::new();
     let request = link.ask();

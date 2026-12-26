@@ -76,53 +76,26 @@ impl Peers {
             // Contention is not evidence of a withdrawal. Once locked, an
             // invalid approval or guest custody revokes that endpoint as in
             // pairwise list. Persist every observation even on refusal.
-            let initial = clock().and_then(|now| {
-                custody.journal.advance(now)?;
-                Ok(now)
-            });
+            let initial = clock().and_then(|now| custody.journal.advance(now));
             let mut check = custody.journal.observe(id, &actor);
             for (&peer, endpoint) in &endpoints {
                 check = check.and(custody.journal.observe(peer, endpoint));
             }
             custody.commit()?;
-            let mut observed = initial?;
+            initial?;
             check?;
             pending = custody
                 .journal
                 .pending(id, |peer| matches!(endpoints.get(&peer), Some(Ok(_))));
             if let Some(first) = pending.first() {
                 let expires = first["expires_at"].as_u64().ok_or(Error::Custody)?;
-                // A successful clock tick can expire an offer outside this
-                // view. Publish that tick, then recheck after the extra sync.
-                // Bound retries if the journal is too slow to settle.
-                for attempt in 0..2 {
-                    let mut check = Ok(());
-                    for active in actor.iter().chain(endpoints.values().flatten()) {
-                        let ws = base.join(active.revision.id.to_string());
-                        check = check.and(custody.journal.recheck(&ws, active, owner));
-                    }
-                    let time = clock().and_then(|now| {
-                        custody.journal.advance(now)?;
-                        if now >= expires {
-                            return Err(Error::Replay);
-                        }
-                        check.map(|_| now)
-                    });
-                    match time {
-                        Ok(now) if observed == now => break,
-                        Ok(now) => {
-                            custody.commit()?;
-                            if attempt == 1 {
-                                return Err(Error::Busy);
-                            }
-                            observed = now;
-                        }
-                        Err(error) => {
-                            custody.commit()?;
-                            return Err(error);
-                        }
-                    }
-                }
+                custody.confirm_publication(
+                    root,
+                    owner,
+                    actor.iter().chain(endpoints.values().flatten()),
+                    &clock,
+                    Some(expires),
+                )?;
             }
         }
         actor?;

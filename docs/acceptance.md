@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Peer publication clock (Partial).** Debug `302d40bdc17767fb9bb9098c039685d3c8738c4463418a0c3663cf7a16dc453f`: 30 peer and device controls, two CLI file scenarios, Clippy and Dylint passed. Successful previews and signed replies retained a later publication second across reopen. A repeated clock change withheld the unstable view. Restoring the original registry owner after a mid-review replacement did not restore the previous release plan. Local fixtures, not independent machines.
+
 **X1 · Combined local peer review (Partial).** Debug `6cc9d713c6f8b262ed656d05245111226ef5add06580ff83063b5a31de277600`: 18 peer controls including PINC/Vera, two CLI file scenarios (Live and Draft), Clippy and Dylint passed. Three local endpoints exercised opposing directions, unreleased offers, contention, mixed deadlines and clock rollback. Changed approval, removed channels and outstanding guest custody invalidated old plans. No cross-device queue or placement claim.
 
 **W1/W5 · Proposed rolling-limit warning (Partial).** Debug `e3de806276fff8648f42011ac4f3d1908ab87e2ed7eb63db8bd96e847d851233`: two session and four Draft controls, `scripts/rust-palette.py`, Clippy and Dylint passed. Both Settings surfaces counted an encrypted point at risk. A held history writer produced an unavailable estimate. Under delegation an active Process with a pinned checkpoint, a rolling save and a byte budget reported one at risk, zero encrypted, without IDs or labels. No configuration adoption during inspection.

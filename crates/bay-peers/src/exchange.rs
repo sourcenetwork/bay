@@ -245,6 +245,60 @@ impl Consent<'_> {
 }
 
 impl Store {
+    // A successful clock tick may expire an offer outside the current
+    // audience. Publish that tick, then recheck after the extra sync. Refuse
+    // a snapshot if the journal is too slow to settle.
+    pub(crate) fn confirm_publication<'a, I>(
+        &mut self,
+        root: &Path,
+        owner: &str,
+        endpoints: I,
+        clock: &dyn crate::device::Clock,
+        expires: Option<u64>,
+    ) -> Result<()>
+    where
+        I: Iterator<Item = &'a Endpoint> + Clone,
+    {
+        let base = root.join("workspaces");
+        for _ in 0..2 {
+            let observed = self.journal.recorded_at;
+            let mut check = Ok(());
+            for active in endpoints.clone() {
+                let ws = base.join(active.revision.id.to_string());
+                check = check.and(self.journal.recheck(&ws, active, owner));
+            }
+            let time = clock().and_then(|now| {
+                self.journal.advance(now)?;
+                if expires.is_some_and(|until| now >= until) {
+                    return Err(Error::Replay);
+                }
+                Ok(())
+            });
+            let binding = store::owner(root).and_then(|current| {
+                if current == owner {
+                    Ok(())
+                } else {
+                    Err(Error::Approval)
+                }
+            });
+            if binding.is_err() {
+                for active in endpoints.clone() {
+                    check = check.and(
+                        self.journal
+                            .observe(active.revision.id, &Err(Error::Approval)),
+                    );
+                }
+            }
+            let result = binding.and(time).and(check);
+            if result.is_ok() && observed == self.journal.recorded_at {
+                return Ok(());
+            }
+            self.commit()?;
+            result?;
+        }
+        Err(Error::Busy)
+    }
+
     fn prepare(
         &mut self,
         source: &Endpoint,
