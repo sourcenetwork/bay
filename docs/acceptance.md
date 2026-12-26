@@ -332,7 +332,7 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 
 **New collection: bind every control before launch.** Use the separately reviewed [attempt coordinator](../scripts/rust-daily-attempt.py) next to the frozen runner. It does not change the runner inputs. The six controls must come from one fresh attempt. Do not pass a directory of loose `bay-daily-2` receipts as evidence of a single attempt, even if their pins match. Old receipts remain historical observations only. This does not authorize a pilot or another model run on the original machine.
 
-**D6 · Independently reviewed inputs · Partial.** Copy the [offline checker](../scripts/rust-daily-evidence.py) and `scripts/rust-daily-attempt.py` beside the frozen scripts. Verify the checker (`697174068f5c7d3e82cbb47fe675cb266f97dab4cdcc4feb2b1539bed33dfd1c`), coordinator and runner independently before using them. Neither checker command launches a control. Set `archive` to the independently verified archive and `pins` to a new file in a private directory. Use the same host, tools, interpreter, CPU affinity and resource settings as the trial:
+**D6 · Independently reviewed inputs · Partial.** Copy the [offline checker](../scripts/rust-daily-evidence.py) and `scripts/rust-daily-attempt.py` beside the frozen scripts. Verify the checker (`5ebf298f75f13e3dccd2e12355acb48f51b9f68e44ebad1c74f2cb5c40e3f2dd`), coordinator and runner independently before using them. Neither checker command launches a control. Set `archive` to the independently verified archive and `pins` to a new file in a private directory. Use the same host, tools, interpreter, CPU affinity and resource settings as the trial:
 
 ```sh
 systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
@@ -351,7 +351,9 @@ python3 -IB scripts/rust-daily-evidence.py check "$receipts/attempt.jsonl" \
 
 `check` compares each receipt's subset of eleven input hashes and all recorded limits. Exit 2 rejects mismatches; 1 means blocked; 0 means comparable execution only. Inspect `quality_status` (`correct`, `incorrect`, `not_observed`) alongside both scores, even on exit 0. Matching archive and shell bytes before and after do not attest which files ran. An operator could rewrite the ledger. Static limits are not pressure measurements. Independent provenance, recovery, workload cost and operator approval remain separate.
 
-Local Linux rehearsal: `python3 -IB tests/e2e/test_daily_card.py` passed 17 tests including consistently wrong pins, changed limits, interruption and all three quality statuses on synthetic evidence. With disposable files under the delegated scope, preparation created a 0400 manifest with the reported digest and refused reuse. No model execution or independent qualification.
+**Before each control**, the coordinator checks the independently approved manifest digest, candidate, shell, archive, frozen runner and tool/fixture hashes. Use an absolute `BAY_E2E_FIXTURES`. A missing, unreadable or changed input seals the attempt with `blocked_before` naming the unlaunched control. Earlier results remain intact. A scripted-only rehearsal also needs approved pins but does not open model files. The coordinator compares the actual receipt's input subset and effective scope limits **after** execution. An approval mismatch preserves the receipt and invalidates the attempt (exit 2). These checks do not prevent changes between hashing and execution. Inspect older attempts only with the exact coordinator recorded when they were created.
+
+Local Linux rehearsal: `python3 -IB tests/e2e/test_daily_card.py` passed 19 tests, including replacement, missing and unreadable files and mismatched receipt inputs and affinity. Preparation produced a private 0400 manifest and refused reuse. After a real scripted withdrawal with the frozen host and runner, replacing a disposable Herdr fixture before the second admission left the first receipt byte-identical. Exactly one scope launched. The offline check returned 1, blocked before `journal-cut-only`. No model execution or independent qualification.
 
 **Rehearsal only:** `python3 -IB tests/e2e/test_daily_card.py` (16 tests) includes swapped events between attempts with identical inner bytes, duplicate and reordered controls, failed launcher, interrupted header and admission refusal. `run --scripted-only` instead of `--qwen3 "$MODEL"` on `2673bf59` passed withdrawal and journal-cut, returned 1 with all four model controls missing, and refused reuse without changing ledger bytes. This attempt cannot be extended into a complete set.
 
@@ -367,6 +369,7 @@ Prepare the [Process pilot tools](reference/rust.md#reproduce-the-private-omp-pi
   set -euo pipefail
   umask 077
   : "${KIT:?}" "${OMP:?}" "${MODEL:?}" "${BAY_E2E_FIXTURES:?}"
+  : "${archive:?}" "${pins:?}" "${expected_pins:?}"
   for tool in cc make prlimit systemd-run; do command -v "$tool" >/dev/null; done
   export BAY_E2E_FIXTURES
   python3 -IB - <<'PY'
@@ -393,10 +396,12 @@ PY
   test "$(sha256sum < "$BAY_E2E_FIXTURES/llama/llama-server" | cut -d' ' -f1)" = b2a258d5aa30eb78174382fce65f3b7eb7248b3f5e5a68458a96b948818978e8
   test "$(sha256sum < "$OMP" | cut -d' ' -f1)" = 91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
   test "$(sha256sum < "$MODEL" | cut -d' ' -f1)" = 061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a
-  test "$(sha256sum < scripts/rust-daily-attempt.py | cut -d' ' -f1)" = 73aa09de81a344358f4d327199e9fdc39eaffb94834761d6d8f9dcb4521b00ff
+  test "$(sha256sum < scripts/rust-daily-attempt.py | cut -d' ' -f1)" = e2b4781444ce0718427a55caa937222cd5dceec834e83aeffb282f006545a945
+  test "$(sha256sum < scripts/rust-daily-evidence.py | cut -d' ' -f1)" = 5ebf298f75f13e3dccd2e12355acb48f51b9f68e44ebad1c74f2cb5c40e3f2dd
   receipts=$(mktemp -d /tmp/bay-daily.XXXXXXXX)/run
   printf 'Private evidence: %s\n' "$receipts"
   python3 -IB scripts/rust-daily-attempt.py run --bay "$KIT/bay" --omp "$OMP" \
+    --archive "$archive" --pins "$pins" --pins-sha256 "$expected_pins" \
     --sha256 "$host" --runner afc755a47b0045ad7f094062c960622e6936d845dba2c03852a5d16441573384 \
     --out "$receipts" --qwen3 "$MODEL"
 )

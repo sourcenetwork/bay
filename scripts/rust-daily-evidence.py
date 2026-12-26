@@ -11,22 +11,8 @@ import sys
 attempt = runpy.run_path(str(Path(__file__).resolve().with_name('rust-daily-attempt.py')))
 card = attempt['CARD']
 PROTOCOL = 'bay-daily-pins-1'
-INPUTS = {'bay', 'omp', 'runner', 'git', 'bwrap', 'herdr', 'model', 'server', 'libraries', 'cc', 'make'}
-GUARD = {'memory.max': str(10 << 30), 'memory.swap.max': '0', 'pids.max': '2048'}
-
-
-def validate(pins):
-    if (not isinstance(pins, dict) or pins.keys() != {'protocol', 'coordinator', 'archive', 'shell', 'inputs', 'limits'}
-            or pins['protocol'] != PROTOCOL or pins['coordinator'] != card['sha'](Path(attempt['__file__']))
-            or not all(attempt['valid'](pins[k]) for k in ('archive', 'shell'))
-            or not isinstance(pins['inputs'], dict) or pins['inputs'].keys() != INPUTS
-            or not all(attempt['valid'](v) for v in pins['inputs'].values())):
-        raise ValueError('invalid candidate or fixture pins')
-    limits = pins['limits']
-    if (not isinstance(limits, dict) or limits.keys() != {*card['LIMITS'], 'affinity', 'kernel', 'architecture', 'python'}
-            or not all(isinstance(v, str) and v for v in limits.values())
-            or any(limits[k] != v for k, v in GUARD.items())):
-        raise ValueError('unexpected resource guard')
+INPUTS = attempt['INPUTS']
+GUARD = attempt['GUARD']
 
 
 def prepare(args):
@@ -39,7 +25,7 @@ def prepare(args):
     pins = dict(protocol=PROTOCOL, coordinator=card['sha'](Path(attempt['__file__'])),
                 archive=card['sha'](args.archive), shell=card['sha'](args.kit / 'shell.tar'),
                 inputs=card['inputs'](options, args.fixtures), limits=limits)
-    validate(pins)
+    attempt['validate'](pins)
     data = attempt['encode'](pins)
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
     with os.fdopen(fd, 'wb') as fp:
@@ -50,19 +36,16 @@ def prepare(args):
 
 
 def check(args):
-    data = attempt['read'](args.pins, 16384)
-    if attempt['digest'](data) != args.pins_sha256:
-        raise ValueError('unexpected pin file')
-    pins = json.loads(data, object_pairs_hook=card['unique'])
-    validate(pins)
+    pins = attempt['approved'](args.pins, args.pins_sha256)
     if (card['sha'](args.kit / 'bay') != pins['inputs']['bay'] or card['sha'](args.kit / 'shell.tar') != pins['shell']
             or card['sha'](args.archive) != pins['archive']):
         raise ValueError('candidate changed')
     ledger = attempt['read'](args.ledger, attempt['MAX'])
     report = attempt['inspect'](ledger, pins['inputs']['bay'], args.attempt)
     lines = ledger.splitlines()
-    if json.loads(lines[0])['runner'] != pins['inputs']['runner']:
-        raise ValueError('unexpected attempt runner')
+    if (json.loads(lines[0])['runner'] != pins['inputs']['runner']
+            or report['pins_sha256'] != args.pins_sha256):
+        raise ValueError('unexpected attempt runner or approval')
     seen = set()
     # inspect() has validated structure, unique fields, order, and the exact
     # expected input subset for each scenario. Compare the same immutable bytes.
@@ -80,7 +63,8 @@ def check(args):
     scores = report['model_correct']
     quality = 'not_observed' if not scores else ('correct' if all(scores.values()) else 'incorrect')
     return dict(status=report['status'], attempt=args.attempt, ledger_sha256=attempt['digest'](ledger),
-                pins_sha256=args.pins_sha256, controls=report['passed'], model_correct=report['model_correct'],
+                pins_sha256=args.pins_sha256, blocked_before=report['blocked_before'],
+                controls=report['passed'], model_correct=report['model_correct'],
                 quality_status=quality, inputs_complete=complete, release_approved=False)
 
 

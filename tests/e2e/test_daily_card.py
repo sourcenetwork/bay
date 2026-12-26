@@ -1,7 +1,9 @@
 """Local control evidence must not survive a failed cleanup or mixed inputs."""
+import argparse
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -319,14 +321,106 @@ class DailyCard(unittest.TestCase):
         self.assertEqual(partial.returncode, 1)
         self.assertEqual(json.loads(partial.stdout)['missing'], list(card['CONTROLS'][1:]))
 
-    def bound_attempt(self, raw, *, failed=None):
-        header = attempt['header'](self.digest, '2' * 64, False)
+    def bound_attempt(self, raw, *, failed=None, pins=None):
+        header = attempt['header'](self.digest, '2' * 64, False, attempt['digest'](attempt['encode'](pins)))
         lines = [attempt['encode'](header)]
         for i, receipt in enumerate(raw):
             for fields in (dict(state='started'), dict(receipt=receipt, exit=int(failed == i))):
                 event = attempt['event'](header, i, attempt['digest'](lines[-1]), **fields)
                 lines.append(attempt['encode'](event))
         return header['attempt'], lines
+
+    @unittest.skipUnless(Path('/usr/bin/bwrap').exists() and Path('/usr/bin/cc').exists()
+                         and Path('/usr/bin/make').exists(), 'requires daily Linux fixture tools')
+    def test_changed_inputs_seal_prior_results_before_the_next_start(self):
+        args = argparse.Namespace(bay=self.host, sha256=self.digest, omp=self.base / 'omp',
+                                  archive=self.base / 'archive', qwen3=self.base / 'model',
+                                  scripted_only=False, pins=self.base / 'pins',
+                                  withdrawal_only=False, tracked_edit_only=True, delegation_only=False)
+        shell = self.base / 'shell.tar'
+        herdr = self.base / 'bin/herdr'
+        server = self.base / 'llama/llama-server'
+        library = self.base / 'llama/one.so'
+        files = [args.omp, shell, args.archive, args.qwen3, herdr, server, library]
+        for path in files:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(path.name.encode())
+        inputs = card['inputs'](args, self.base)
+        args.runner = inputs['runner']
+        with self.record('withdrawal-only') as outcome:
+            outcome.cleanup = 'complete'
+        start, end = self.receipt.read_text().splitlines()
+        control = json.loads(start)
+        control['limits'].update(attempt['GUARD'])
+        control['inputs'] = {k: inputs[k] for k in control['inputs']}
+        self.receipt.write_text(json.dumps(control) + '\n' + end + '\n')
+        pins = dict(protocol='bay-daily-pins-1', coordinator=card['sha'](Path(attempt['__file__'])),
+                    inputs=inputs, archive=card['sha'](args.archive), shell=card['sha'](shell),
+                    limits=control['limits'])
+        args.pins.write_bytes(attempt['encode'](pins))
+        args.pins.chmod(0o600)
+        args.pins_sha256 = card['sha'](args.pins)
+        head = attempt['header'](self.digest, args.runner, False, args.pins_sha256)
+        lines = [attempt['encode'](head)]
+
+        def decide(i):
+            return attempt['admission'](head, i, attempt['digest'](lines[-1]), args, self.base)
+
+        first, approved = decide(0)
+        lines.append(attempt['encode'](first))
+        result = attempt['result'](head, 0, attempt['digest'](lines[-1]), 0, self.receipt, approved)
+        lines.append(attempt['encode'](result))
+        prior = b''.join(lines)
+        for path in [*files, self.host, args.pins]:
+            original = path.read_bytes()
+            for change in ('replace', 'missing', 'unreadable'):
+                if change == 'unreadable' and not os.getuid():
+                    continue
+                with self.subTest(path=path.name, change=change):
+                    if change == 'missing':
+                        path.unlink()
+                    elif change == 'replace':
+                        replacement = self.base / 'replacement'
+                        replacement.write_bytes(b'unapproved')
+                        replacement.chmod(0o600)
+                        replacement.replace(path)
+                    else:
+                        path.chmod(0)
+                    blocked, approval = decide(1)
+                    self.assertIsNone(approval)
+                    ledger = prior + attempt['encode'](blocked)
+                    report = attempt['inspect'](ledger, self.digest, head['attempt'])
+                    self.assertEqual(report['blocked_before'], 'journal-cut-only')
+                    self.assertEqual(report['passed'], ['withdrawal-only'])
+                    self.assertEqual(report['status'], 'blocked')
+                    self.assertIsNone(report['interrupted'])
+                    if path.exists():
+                        path.chmod(0o600)
+                    path.write_bytes(original)
+                    path.chmod(0o600)
+                    resumed = attempt['event'](head, 1, attempt['digest'](ledger.splitlines(True)[-1]),
+                                               state='started')
+                    with self.assertRaises(ValueError):
+                        attempt['inspect'](ledger + attempt['encode'](resumed), self.digest, head['attempt'])
+        self.assertEqual(decide(1)[0]['state'], 'started')
+
+    def test_unapproved_completed_control_is_not_a_launcher_interruption(self):
+        with self.record('withdrawal-only') as outcome:
+            outcome.cleanup = 'complete'
+        raw = self.receipt.read_text()
+        receipt = json.loads(raw.splitlines()[0])
+        for key, field in [('inputs', 'bay'), ('inputs', 'omp'), ('limits', 'affinity')]:
+            with self.subTest(field=field):
+                pins = json.loads(raw.splitlines()[0])
+                pins[key][field] = 'e' * 64 if key == 'inputs' else '1'
+                head = attempt['header'](pins['inputs']['bay'], receipt['inputs']['runner'], False,
+                                         attempt['digest'](attempt['encode'](pins)))
+                prefix = attempt['encode'](head)
+                start = attempt['encode'](attempt['event'](head, 0, attempt['digest'](prefix), state='started'))
+                row = attempt['result'](head, 0, attempt['digest'](start), 0, self.receipt, pins)
+                self.assertEqual(row['receipt'], raw)
+                with self.assertRaisesRegex(ValueError, 'differs from approved'):
+                    attempt['inspect'](prefix + start + attempt['encode'](row), head['host'], head['attempt'])
 
     def test_evidence_check_rejects_consistently_wrong_fixtures_and_guard(self):
         evidence = Path(attempt['__file__']).with_name('rust-daily-evidence.py')
@@ -349,7 +443,7 @@ class DailyCard(unittest.TestCase):
                             shell=card['sha'](shell), archive=card['sha'](archive),
                             coordinator=card['sha'](Path(attempt['__file__'])))
             raw.append(json.dumps(head) + '\n' + end + '\n')
-        ident, lines = self.bound_attempt(raw)
+        ident, lines = self.bound_attempt(raw, pins=pins)
         ledger.write_bytes(b''.join(lines))
         ledger.chmod(0o600)
 
@@ -389,7 +483,7 @@ class DailyCard(unittest.TestCase):
         ledger.write_bytes(b''.join(lines[:-1])[:-1])
         check(pins, 2)
         raw[2] = raw[2].replace('"parent": false', '"parent": true')
-        ident, lines = self.bound_attempt(raw)
+        ident, lines = self.bound_attempt(raw, pins=pins)
         ledger.write_bytes(b''.join(lines))
         self.assertEqual(check(pins, 0)['quality_status'], 'correct')
 
@@ -441,7 +535,7 @@ class DailyCard(unittest.TestCase):
             outcome.cleanup = 'complete'
         partial = self.receipt.read_bytes().splitlines(keepends=True)[0]
         self.receipt.write_bytes(partial)
-        row = attempt['result'](head, 1, attempt['digest'](lines[-1]), -9, self.receipt)
+        row = attempt['result'](head, 1, attempt['digest'](lines[-1]), -9, self.receipt, {})
         report = attempt['inspect'](b''.join(lines) + attempt['encode'](row), self.digest, ident)
         self.assertEqual(report['passed'], ['withdrawal-only'])
         self.assertEqual(report['status'], 'blocked')
