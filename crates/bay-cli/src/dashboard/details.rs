@@ -4,7 +4,7 @@ use super::{current, decision, preference_state, text};
 use crate::{Result, runtime};
 use crossterm::{
     cursor,
-    event::{Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
     execute,
     terminal::{self, Clear, ClearType},
 };
@@ -613,21 +613,35 @@ fn read_page(title: &str, content: &str, journal: bool) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;
+    let mut pointer = None;
     loop {
         let (cols, rows) = terminal::size()?;
+        let visible = cols >= 40 && rows >= 7;
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
-        if width != wrapped_at {
+        if visible && width != wrapped_at {
             lines.clear();
             wrap(&mut lines, content, width);
             wrapped_at = width;
         }
         let end = lines.len().saturating_sub(page);
-        offset = offset.min(end);
+        if visible {
+            offset = offset.min(end);
+        }
+        if !visible || end == 0 {
+            pointer = None;
+        } else if pointer.is_none() {
+            pointer = Some(super::Pointer::capture()?);
+        }
         let mut out = io::stdout().lock();
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
-        if cols < 40 || rows < 7 {
-            write!(out, "Resize · Esc back")?;
+        if !visible {
+            write!(
+                out,
+                "{:.limit$}",
+                "Resize · Esc back",
+                limit = usize::from(cols.saturating_sub(1))
+            )?;
         } else {
             writeln!(out, " BAY / {title}\r\n\r")?;
             for line in lines.iter().skip(offset).take(page) {
@@ -638,25 +652,46 @@ fn read_page(title: &str, content: &str, journal: bool) -> Result<bool> {
         }
         out.flush()?;
         drop(out);
-        let Event::Key(key) = super::modal_event()? else {
-            continue;
+        let key = loop {
+            let input = super::modal_event()?;
+            match input {
+                Event::Key(k) if k.kind == KeyEventKind::Press => break Some(k),
+                Event::Resize(..) | Event::FocusLost => break None,
+                Event::Mouse(m)
+                    if pointer.is_some()
+                        && m.modifiers.is_empty()
+                        && (2..rows - 2).contains(&m.row)
+                        && m.column < cols - 1 =>
+                {
+                    let next = match m.kind {
+                        MouseEventKind::ScrollUp => offset.saturating_sub(1),
+                        MouseEventKind::ScrollDown => (offset + 1).min(end),
+                        _ => continue,
+                    };
+                    if next != offset {
+                        if terminal::size()? == (cols, rows) {
+                            offset = next;
+                        }
+                        break None;
+                    }
+                }
+                _ => (),
+            }
         };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
+        let Some(key) = key else { continue };
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return Ok(false);
             }
-            KeyCode::Char('J')
-                if journal
-                    && cols >= 40
-                    && rows >= 7
-                    && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
-            {
-                return Ok(true);
+            _ if !visible => continue,
+            KeyCode::Char('J') if journal && (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                let (width, height) = terminal::size()?;
+                if width >= 40 && height >= 7 {
+                    return Ok(true);
+                }
             }
+            _ if terminal::size()? != (cols, rows) => continue,
             KeyCode::Up | KeyCode::Char('k') => offset = offset.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => offset += 1,
             KeyCode::PageUp => offset = offset.saturating_sub(page),

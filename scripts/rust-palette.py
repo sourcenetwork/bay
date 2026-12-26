@@ -227,6 +227,20 @@ def history_pages(bay, base, env, run):
     try:
         ui.step(None, QUIT)
         ui.resize(60, 12)
+        ui.step(b'?', b'BAY / Keys', b'Esc back', b'1/')
+        assert b'\x1b[?1003h' in ui.captured
+        ui.quiet(b'\x1b[<35;6;5M\x1b[<0;6;5M\x1b[<64;6;4M\x1b[<65;6;1M\x1b[<65;6;11M')
+        ui.step(b'\x1b[<65;6;4M', b'Esc back', b' 2/')
+        ui.step(b'\x1b[<64;6;4M', b'Esc back', b' 1/')
+        ui.step(b'\x1b[O\x1b[<65;6;4M\x1b[I', b'Esc back', b' 1/')
+        ui.step(b'j', b'Esc back', b' 2/')
+        ui.resize(39, 6)
+        ui.step(b'j', b'Resize')
+        assert b'\x1b[?1003l' in ui.captured
+        ui.resize(60, 12)
+        ui.step(b'j', b'Esc back', b' 2/')
+        ui.step(ESC, QUIT)
+        assert b'\x1b[?1003l' in ui.captured
         ui.step(b'h', b'History   1/8')
         ui.step(b'P', b'Protected checkpoint', b'1/1', b'ID: origin')
         ui.step(b'm', b'Manual saves', b'1/7')

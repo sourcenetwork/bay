@@ -791,6 +791,8 @@ In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Sto
 
 ### Actions and Resources
 
+In scrollable read-only panels such as **?** (Keys) and **p** (Next open), wheel over the text or use **j/k**, arrows, Page Up/Down and Home/End. Clicking does not activate anything. **Esc** returns. Below 40×7, enlarge the pane to continue.
+
 If your multiplexer hides window titles, use `bay status --id UUID --compact` in a trusted host pane for a one-line indicator such as `amber / Draft | process | detached`. `LIVE` means edits reach the original immediately. Add `--git` for a local observation, not a fetch. Bind the command to the UUID, not the mutable name, and treat the output as text, never a shell command. It doesn't attach a client, prove pane ownership or approve an operation.
 
 For a trusted status integration, `bay status --id UUID --compact --json` returns a schema-1 snapshot: `workspace_id`, generation, name, mode (`original` or `copy`), barrier, phase, settings review and attention. Unlike full status it excludes launch arguments, host paths, account references and the owner record. The name is still visible. `attention` flags unknown state, pending or unavailable settings, or an exchange blocking a stopped workspace. It is not proof that Open will succeed.
