@@ -233,6 +233,27 @@ fn pins_survive_saves_and_reset_requires_separate_release() -> Result<()> {
 }
 
 #[test]
+fn draft_restore_and_undo_preserve_different_root_permissions() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let project = ws.join("project");
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    fs::set_permissions(&project, Permissions::from_mode(0o755))?;
+    let point = save(&ws, "manual", None, None)?;
+    fs::write(project.join("file"), "new")?;
+    fs::set_permissions(&project, Permissions::from_mode(0o750))?;
+    bay_history::restore(&ws, &point, false, None)?;
+    assert_eq!(mode(&project), 0o755);
+    assert_eq!(fs::read(project.join("file"))?, b"start");
+    let receipt = bay_history::receipts(&ws)?.remove(0);
+    bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip)?;
+    assert_eq!(mode(&project), 0o750);
+    assert_eq!(fs::read(project.join("file"))?, b"new");
+    assert_eq!(mode(&ws), 0o700);
+    assert_eq!(mode(&ws.join("history")), 0o700);
+    Ok(())
+}
+
+#[test]
 fn exact_restore_and_undo_reject_stale_inputs_and_keep_later_undo_after_expiry() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let p = ws.join("project");

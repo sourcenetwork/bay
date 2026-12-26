@@ -31,15 +31,23 @@ pub(crate) fn valid_hash(key: &str) -> bool {
 }
 
 pub(crate) fn private_dir(path: &Path) -> Result<File> {
+    directory_with_mode(path, 0o700)
+}
+
+pub(crate) fn directory_with_mode(path: &Path, mode: u32) -> Result<File> {
     let dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(path)?;
     let m = dir.metadata()?;
-    if m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o7777 != 0o700 {
+    if m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o7777 != mode {
         return Err(Error::Unsupported(
             path.to_owned(),
-            "expected an operator-owned mode 0700 directory",
+            if mode == 0o700 {
+                "expected an operator-owned mode 0700 directory"
+            } else {
+                "expected an operator-owned directory matching the saved permissions"
+            },
         ));
     }
     Ok(dir)

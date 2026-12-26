@@ -288,7 +288,7 @@ where
         staged.digest()? == tree.digest()?,
         "staged tree changed before addition",
     )?;
-    let (project, _replacement) = store.exchange_target()?;
+    let (project, _replacement) = store.exchange_target(&tree)?;
     if let Err(err) = authorize() {
         store.recover_pending()?;
         store.collect()?;
@@ -378,6 +378,10 @@ impl Store {
             "workspace changed since review or restore",
         )?;
         let after_sha256 = target.digest()?;
+        check(
+            project == self.ws.join("project") || target.root_mode() == 0o700,
+            "Live restore requires a private root",
+        )?;
         if before_sha256 == after_sha256 {
             self.finish_capture()?;
             return Ok(false);
@@ -418,7 +422,7 @@ impl Store {
         Ok(true)
     }
 
-    fn exchange_target(&self) -> Result<(std::path::PathBuf, fs::File)> {
+    fn exchange_target(&self, target: &Tree) -> Result<(std::path::PathBuf, fs::File)> {
         use rustix::fs::{FlockOperation, flock};
         let pending = self
             .state
@@ -427,7 +431,10 @@ impl Store {
             .ok_or(Error::Invalid("missing restore decision"))?;
         // The old directory lock follows its inode into restore-stage.
         // Hold its successor across the exchange and receipt publication.
-        let replacement = disk::private_dir(&self.dir.join("restore-stage"))?;
+        // A Draft's project can be 0755 inside its private workspace. Extraction
+        // has already restored its mode. Live roots must remain private.
+        let replacement =
+            disk::directory_with_mode(&self.dir.join("restore-stage"), target.root_mode())?;
         flock(&replacement, FlockOperation::NonBlockingLockExclusive)?;
         check(
             Identity::of(&replacement.metadata()?) == pending.after,
@@ -479,7 +486,7 @@ impl Store {
         policy: BeforeRestore<'_>,
     ) -> Result<()> {
         if self.prepare(source, target, expected, policy)? {
-            let (project, _replacement) = self.exchange_target()?;
+            let (project, _replacement) = self.exchange_target(target)?;
             self.publish_exchange(&project)?;
         }
         Ok(())
@@ -580,7 +587,7 @@ mod tests {
             }
         )?);
         if exchange {
-            let (path, _lock) = store.exchange_target()?;
+            let (path, _lock) = store.exchange_target(source.workspace_tree()?)?;
             store.swap(&path)?;
         }
         Ok((tmp, ws))
@@ -652,7 +659,7 @@ mod tests {
                     BeforeRestore::Save { retain: Some(1) }
                 )?);
                 if exchanged {
-                    let (project, _lock) = store.exchange_target()?;
+                    let (project, _lock) = store.exchange_target(source.workspace_tree()?)?;
                     store.swap(&project)?;
                     let competitor = fs::File::open(&host)?;
                     assert_eq!(

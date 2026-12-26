@@ -603,6 +603,10 @@ impl Tree {
             .count()
     }
 
+    pub(crate) fn root_mode(&self) -> u32 {
+        self.entries[""].mode
+    }
+
     pub fn digest(&self) -> Result<String> {
         disk::digest(&self.entries)
     }
